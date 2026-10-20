@@ -179,7 +179,8 @@ private class Exporter {
         val added = members.add(member)
         val key = "${members.container}.${added.selector}"
         defaults(k.parameters, "${c.name}(...)", key, k.source ?: c.source, fix = null)
-        k.parameters.forEach { typeChecks(it.type, key, k.source ?: c.source) }
+        // Boxed numbers are reported on the properties; a constructor repeating them is noise.
+        k.parameters.forEach { typeChecks(it.type, "parameter `${it.name}`", key, k.source ?: c.source, reportBoxed = false) }
     }
 
     private fun function(f: KFunction, members: Members, isStatic: Boolean, facade: String?) {
@@ -220,9 +221,9 @@ private class Exporter {
             )
         }
 
-        f.receiver?.let { typeChecks(it, key, f.source) }
-        f.parameters.forEach { typeChecks(it.type, key, f.source) }
-        typeChecks(f.returnType, key, f.source)
+        f.receiver?.let { typeChecks(it, "the receiver of `${f.name}`", key, f.source) }
+        f.parameters.forEach { typeChecks(it.type, "parameter `${it.name}`", key, f.source) }
+        typeChecks(f.returnType, "the return type of `${f.name}`", key, f.source)
     }
 
     private fun property(p: KProperty, members: Members, isStatic: Boolean, facade: String? = null) {
@@ -240,7 +241,7 @@ private class Exporter {
         if (facade != null) {
             report(Check.TOP_LEVEL_FACADE, Severity.INFO, "Swift reads this as `$facade.${member.name}`.", key, p.source)
         }
-        typeChecks(p.type, key, p.source)
+        typeChecks(p.type, "`${p.name}`", key, p.source)
     }
 
     private fun defaults(parameters: List<KParameter>, what: String, key: String, source: SourceRef?, fix: Fix?) {
@@ -253,28 +254,33 @@ private class Exporter {
         )
     }
 
-    private fun typeChecks(type: KType, key: String, source: SourceRef?) {
+    /** [what] names the declaration in messages: "`balance`", "parameter `id`", "the return type of `load`". */
+    private fun typeChecks(type: KType, what: String, key: String, source: SourceRef?, reportBoxed: Boolean = true) {
         Types.walk(type) { t, insideCollection ->
             if (t !is KType.Class) return@walk
             when {
                 t.own?.isValue == true -> report(
                     Check.VALUE_CLASS_ERASED, Severity.WARNING,
-                    "Value class `${t.simpleName}` is `Any` in Swift: iOS loses its type and has to cast.", key, source,
+                    "$what: value class `${t.simpleName}` is `Any` in Swift, so iOS loses its type and has to cast.", key, source,
                 )
                 t.fqName == "kotlin.Result" -> report(
                     Check.VALUE_CLASS_ERASED, Severity.WARNING,
-                    "`Result` is a value class: Swift gets `Any?`. Return a sealed class (Success/Failure) or use @Throws.", key, source,
+                    "$what: `Result` is a value class, so Swift gets `Any?`. Return a sealed class (Success/Failure) or use @Throws.", key, source,
                 )
                 t.fqName in Types.listLike && t.arguments.any { it.nullable } -> report(
                     Check.NULLABLE_ELEMENTS_ERASED, Severity.INFO,
-                    "Objective-C collections cannot hold nil, so `${t.simpleName}` with nullable elements loses its element type in Swift.",
+                    "$what: Objective-C collections cannot hold nil, so a `${t.simpleName}` with nullable elements loses its element type in Swift.",
                     key, source,
                 )
-                t.nullable && !insideCollection && t.fqName in Types.boxes -> report(
-                    Check.BOXED_PRIMITIVE, Severity.INFO,
-                    "`${t.simpleName}?` is `${Types.boxes.getValue(t.fqName)}?` in Swift; read it with `.intValue`, `.boolValue`...",
-                    key, source,
-                )
+                reportBoxed && t.nullable && !insideCollection && t.fqName in Types.boxes -> {
+                    val box = Types.boxes.getValue(t.fqName)
+                    report(
+                        Check.BOXED_PRIMITIVE, Severity.INFO,
+                        "$what is `${t.simpleName}?`, which Swift sees as `$box?`: read it with `?.${Types.numberAccessor(t.fqName)}`, " +
+                            "create one with `$box(value: ...)`.",
+                        key, source,
+                    )
+                }
             }
         }
     }
@@ -326,6 +332,22 @@ internal object Types {
         "kotlin.Double" to "KotlinDouble", "kotlin.UByte" to "KotlinUByte", "kotlin.UShort" to "KotlinUShort",
         "kotlin.UInt" to "KotlinUInt", "kotlin.ULong" to "KotlinULong",
     )
+    /** The NSNumber property that reads a boxed Kotlin number in Swift. */
+    fun numberAccessor(fqName: String): String = when (fqName) {
+        "kotlin.Boolean" -> "boolValue"
+        "kotlin.Byte" -> "int8Value"
+        "kotlin.Short" -> "int16Value"
+        "kotlin.Int" -> "int32Value"
+        "kotlin.Long" -> "int64Value"
+        "kotlin.Float" -> "floatValue"
+        "kotlin.Double" -> "doubleValue"
+        "kotlin.UByte" -> "uint8Value"
+        "kotlin.UShort" -> "uint16Value"
+        "kotlin.UInt" -> "uint32Value"
+        "kotlin.ULong" -> "uint64Value"
+        else -> "value"
+    }
+
     val listLike = setOf("kotlin.collections.List", "kotlin.collections.Set", "kotlin.collections.Map")
     val runtimeExceptions = setOf(
         "RuntimeException", "IllegalArgumentException", "IllegalStateException", "IndexOutOfBoundsException",
