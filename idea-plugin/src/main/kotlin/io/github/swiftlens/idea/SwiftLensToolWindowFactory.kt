@@ -114,7 +114,9 @@ class SwiftLensPanel(private val project: Project) : JPanel(BorderLayout()), com
                 if (members.isEmpty()) null else t.copy(members = members)
             }
         }
-        val current = types.flatMap { it.members }.filter { it.source?.file == path && it.source!!.offset == declarationOffset }.toSet()
+        // On a class name, nothing is marked: its constructors and doCopy() share the class's position.
+        val current = if (declaration is KtClassOrObject) emptySet()
+        else types.flatMap { it.members }.filter { it.source?.file == path && it.source!!.offset == declarationOffset }.toSet()
         val keys = types.flatMap { t -> t.members.map { "${t.name}.${it.selector}" } }.toSet()
         val typeOffsets = types.mapNotNull { it.source?.offset }.toSet()
         val diagnostics = result.diagnostics.filter { d ->
