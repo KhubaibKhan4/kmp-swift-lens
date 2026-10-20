@@ -47,7 +47,8 @@ class SwiftExportInspection : LocalInspectionTool() {
     private fun quickFixes(d: Diagnostic): Array<LocalQuickFix> = when (val fix = d.fix) {
         is Fix.AddThrows -> arrayOf(AddThrowsFix(fix))
         is Fix.AddOverloads -> arrayOf(AddOverloadsFix())
-        else -> emptyArray()
+        is Fix.AddObjCName -> arrayOf(AddObjCNameFix(fix))
+        null -> emptyArray()
     }
 }
 
@@ -66,14 +67,38 @@ class AddThrowsFix(private val fix: Fix.AddThrows) : LocalQuickFix {
         val annotation = "@Throws(${classes.joinToString { "$it::class" }})"
         if (existing != null) {
             document.replaceString(existing.textRange.startOffset, existing.textRange.endOffset, annotation)
+            PsiDocumentManager.getInstance(project).commitDocument(document)
         } else {
-            val start = function.textRange.startOffset
-            val lineStart = document.getLineStartOffset(document.getLineNumber(start))
-            val indent = document.getText(com.intellij.openapi.util.TextRange(lineStart, start)).takeWhile { it == ' ' || it == '\t' }
-            document.insertString(start, "$annotation\n$indent")
+            insertAnnotations(project, function, listOf(annotation))
         }
-        PsiDocumentManager.getInstance(project).commitDocument(document)
     }
+}
+
+/** Renames the declaration for Swift only, e.g. the `save(value: Long)` overload to `saveLong(value:)`. */
+class AddObjCNameFix(private val fix: Fix.AddObjCName) : LocalQuickFix {
+    override fun getFamilyName() = "Rename for Swift with @ObjCName"
+    override fun getName() = fix.title
+
+    override fun applyFix(project: Project, descriptor: ProblemDescriptor) {
+        val function = PsiTreeUtil.getParentOfType(descriptor.psiElement, KtNamedFunction::class.java, false) ?: return
+        insertAnnotations(
+            project, function,
+            listOf("@OptIn(kotlin.experimental.ExperimentalObjCName::class)", "@kotlin.native.ObjCName(\"${fix.swiftName}\")"),
+        )
+    }
+}
+
+/**
+ * Puts annotations on their own lines right before the function's modifiers or `fun`, so they stay below its KDoc
+ * and comments (which belong to the function's PSI and come first in its text).
+ */
+private fun insertAnnotations(project: Project, function: KtNamedFunction, annotations: List<String>) {
+    val document = PsiDocumentManager.getInstance(project).getDocument(function.containingFile) ?: return
+    val start = (function.modifierList ?: function.funKeyword)?.textRange?.startOffset ?: function.textRange.startOffset
+    val lineStart = document.getLineStartOffset(document.getLineNumber(start))
+    val indent = document.getText(com.intellij.openapi.util.TextRange(lineStart, start)).takeWhile { it == ' ' || it == '\t' }
+    document.insertString(start, annotations.joinToString("") { "$it\n$indent" })
+    PsiDocumentManager.getInstance(project).commitDocument(document)
 }
 
 /**

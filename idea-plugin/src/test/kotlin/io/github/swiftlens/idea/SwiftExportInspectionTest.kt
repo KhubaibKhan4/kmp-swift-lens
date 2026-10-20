@@ -61,4 +61,48 @@ class SwiftExportInspectionTest : BasePlatformTestCase() {
         myFixture.configureFromExistingVirtualFile(file.virtualFile)
         assertEmpty(myFixture.doHighlighting().mapNotNull { it.description }.filter { it.startsWith("Swift:") })
     }
+
+    fun `test @Throws goes below the comment above the function`() {
+        val file = myFixture.addFileToProject(
+            "shared/src/commonMain/kotlin/sample/Repo.kt",
+            """
+            package sample
+
+            class Repo {
+                // Loads one item.
+                fun load(id: String): String {
+                    require(id.isNotBlank()) { "empty id" }
+                    return id
+                }
+            }
+            """.trimIndent(),
+        )
+        myFixture.configureFromExistingVirtualFile(file.virtualFile)
+        myFixture.editor.caretModel.moveToOffset(myFixture.file.text.indexOf("load"))
+        myFixture.launchAction(myFixture.findSingleIntention("Add @Throws(IllegalArgumentException::class)"))
+        assertTrue(myFixture.file.text, "    // Loads one item.\n    @Throws(IllegalArgumentException::class)\n    fun load" in myFixture.file.text)
+        assertEmpty(myFixture.doHighlighting().mapNotNull { it.description }.filter { "crashes" in it })
+    }
+
+    fun `test an overload clash can be renamed for Swift`() {
+        val file = myFixture.addFileToProject(
+            "shared/src/commonMain/kotlin/sample/Repo.kt",
+            """
+            package sample
+
+            class Repo {
+                fun save(value: Int) {}
+                fun save(value: Long) {}
+            }
+            """.trimIndent(),
+        )
+        myFixture.configureFromExistingVirtualFile(file.virtualFile)
+        myFixture.editor.caretModel.moveToOffset(myFixture.file.text.lastIndexOf("save"))
+        myFixture.launchAction(myFixture.findSingleIntention("Add @ObjCName(\"saveLong\")"))
+
+        val swift = SwiftLensService.getInstance(project).export(myFixture.file as KtFile)!!.api.membersByKey()
+        assertEquals("func saveLong(value: Int64)", swift["Repo.saveLong(value:)"]!!.render())
+        assertTrue(myFixture.file.text, "    @kotlin.native.ObjCName(\"saveLong\")\n    fun save(value: Long)" in myFixture.file.text)
+        // No re-highlighting here: the test project has no Kotlin stdlib, so Kotlin cannot resolve kotlin.native.
+    }
 }

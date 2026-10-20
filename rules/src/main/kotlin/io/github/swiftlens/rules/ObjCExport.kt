@@ -195,6 +195,7 @@ private class Exporter {
                 isStatic = isStatic, isAsync = f.isSuspend, isThrowing = throwing || f.isSuspend,
                 kotlinName = f.name, source = f.source,
             ),
+            alternative = f.name + ((f.parameters.lastOrNull()?.type as? KType.Class)?.simpleName ?: "2"),
         )
         val key = "${members.container}.${member.selector}"
 
@@ -302,7 +303,8 @@ private class Exporter {
     inner class Members(val container: String) {
         val list = mutableListOf<SwiftMember>()
 
-        fun add(member: SwiftMember): SwiftMember {
+        /** [alternative] is the name suggested for the declaration that loses a clash, e.g. `saveLong`. */
+        fun add(member: SwiftMember, alternative: String? = null): SwiftMember {
             var m = member
             if (list.any { it.selector == m.selector && it.isStatic == m.isStatic && m.kind != SwiftMemberKind.INIT }) {
                 m = if (m.parameters.isEmpty()) m.copy(name = m.name + "_")
@@ -310,7 +312,7 @@ private class Exporter {
                 report(
                     Check.NAME_CLASH, Severity.WARNING,
                     "`${member.selector}` already exists in `$container`, so this one is `${m.selector}` in Swift.",
-                    "$container.${m.selector}", m.source, Fix.AddObjCName((m.kotlinName ?: m.name) + "2"),
+                    "$container.${m.selector}", m.source, Fix.AddObjCName(alternative ?: ((m.kotlinName ?: m.name) + "2")),
                 )
             }
             list += m
