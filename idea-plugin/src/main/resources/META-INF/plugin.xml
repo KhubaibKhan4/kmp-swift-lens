@@ -1,0 +1,32 @@
+<idea-plugin>
+    <id>io.github.khubaibkhan4.kmpswiftlens</id>
+    <name>KMP Swift Lens</name>
+    <vendor>Khubaib Khan</vendor>
+    <description><![CDATA[
+    <p><b>See your Kotlin the way iOS sees it.</b> For Kotlin Multiplatform developers whose shared code is used
+    from Swift.</p>
+    <ul>
+      <li>The <b>Swift Lens</b> tool window shows the Swift version of the class, function or property under the caret,
+          as Kotlin/Native exports it, without building the framework or opening Xcode.</li>
+      <li>Warnings in the editor for what breaks or gets awkward in Swift: exceptions without <code>@Throws</code> that
+          crash the iOS app, default arguments Swift cannot use, renamed members, value classes exported as
+          <code>Any</code>, name clashes, generic interfaces.</li>
+      <li>Quick fixes: add <code>@Throws</code>, or overloads Swift can call without the default arguments.</li>
+    </ul>
+    ]]></description>
+
+    <depends>com.intellij.modules.platform</depends>
+    <depends>org.jetbrains.kotlin</depends>
+
+    <extensions defaultExtensionNs="org.jetbrains.kotlin">
+        <supportsKotlinPluginMode supportsK2="true"/>
+    </extensions>
+
+    <extensions defaultExtensionNs="com.intellij">
+        <toolWindow id="Swift Lens" anchor="right" icon="/icons/swiftLensToolWindow.svg"
+                    factoryClass="io.github.swiftlens.idea.SwiftLensToolWindowFactory"/>
+        <localInspection language="kotlin" shortName="SwiftExport" displayName="Kotlin API problems in Swift"
+                         groupName="KMP Swift Lens" enabledByDefault="true" level="WARNING"
+                         implementationClass="io.github.swiftlens.idea.SwiftExportInspection"/>
+    </extensions>
+</idea-plugin>
