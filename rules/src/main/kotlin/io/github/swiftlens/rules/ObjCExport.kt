@@ -1,0 +1,437 @@
+package io.github.swiftlens.rules
+
+/** The predicted Swift API of a module exported through Objective-C, and the problems found in it. */
+data class ExportResult(val api: SwiftApi, val diagnostics: List<Diagnostic>)
+
+/**
+ * Predicts what Kotlin/Native's Objective-C export produces, as Swift sees it. Mirrors the compiler's rules for the
+ * cases the plugin supports; the `groundtruth` tests compare it against real headers.
+ */
+object ObjCExport {
+
+    fun export(module: KModule): ExportResult {
+        val exporter = Exporter()
+        module.files.forEach { exporter.file(it) }
+        return ExportResult(SwiftApi(exporter.types), exporter.diagnostics)
+    }
+
+    /** Swift name of a class: its `@ObjCName`, or its name, nested under its outer classes (`LoadState.Failed`). */
+    fun swiftClassName(outerSwiftName: String?, name: String, objCName: String? = null): String {
+        val own = objCName ?: name
+        return if (outerSwiftName == null) own else "$outerSwiftName.$own"
+    }
+
+    /** Container of a file's top-level declarations: `Greeter.kt` -> `GreeterKt`. */
+    fun facadeName(fileName: String): String =
+        fileName.replace(Regex("[^A-Za-z0-9_]"), "_").replaceFirstChar { it.uppercaseChar() } + "Kt"
+
+    /** Enum entries become lower camel case: `NOT_ACTIVE` -> `notActive`, `Active` -> `active`. */
+    fun enumEntryName(name: String): String {
+        if (name.contains('_') || name.all { !it.isLetter() || it.isUpperCase() }) {
+            val parts = name.split('_').filter { it.isNotEmpty() }.map { it.lowercase() }
+            return parts.first() + parts.drop(1).joinToString("") { p -> p.replaceFirstChar { it.uppercaseChar() } }
+        }
+        return name.replaceFirstChar { it.lowercaseChar() }
+    }
+
+    private val objCMethodFamilies = listOf("alloc", "copy", "mutableCopy", "new", "init")
+    private val nsObjectNames = setOf("description", "hash", "debugDescription", "superclass", "class")
+
+    /** Kotlin/Native renames members that would collide with Objective-C conventions or NSObject. */
+    fun memberName(name: String, isProperty: Boolean, parameterCount: Int = 0): String {
+        if (isProperty || parameterCount == 0) {
+            if (name in nsObjectNames) return name + "_"
+        }
+        if (!isProperty) {
+            val family = objCMethodFamilies.firstOrNull {
+                name.startsWith(it) && (name.length == it.length || name[it.length].isUpperCase())
+            }
+            if (family != null) return "do" + name.replaceFirstChar { it.uppercaseChar() }
+        }
+        return name
+    }
+}
+
+private class Exporter {
+    val types = mutableListOf<SwiftType>()
+    val diagnostics = mutableListOf<Diagnostic>()
+
+    /** Members that extensions add to the module's own classes, by Swift class name. */
+    private val extensionMembers = mutableMapOf<String, MutableList<SwiftMember>>()
+
+    fun file(file: KFile) {
+        val facade = ObjCExport.facadeName(file.name)
+        val facadeMembers = Members(facade)
+        file.classes.forEach { clazz(it, outer = null) }
+        file.functions.filterNot { it.hidden }.forEach { fn ->
+            val ownReceiver = (fn.receiver as? KType.Class)?.own
+            if (ownReceiver != null) {
+                val members = Members(ownReceiver.swiftName)
+                function(fn, members, isStatic = false, facade = null)
+                extensionMembers.getOrPut(ownReceiver.swiftName) { mutableListOf() } += members.list
+                mergeExtensions(ownReceiver.swiftName)
+            } else {
+                function(fn, facadeMembers, isStatic = true, facade = facade)
+            }
+        }
+        file.properties.filterNot { it.hidden }.forEach { prop ->
+            val ownReceiver = (prop.receiver as? KType.Class)?.own
+            if (ownReceiver != null) {
+                val members = Members(ownReceiver.swiftName)
+                property(prop, members, isStatic = false)
+                extensionMembers.getOrPut(ownReceiver.swiftName) { mutableListOf() } += members.list
+                mergeExtensions(ownReceiver.swiftName)
+            } else {
+                property(prop, facadeMembers, isStatic = true, facade = facade)
+            }
+        }
+        if (facadeMembers.list.isNotEmpty()) types += SwiftType(facade, members = facadeMembers.list, kotlinName = file.name + ".kt")
+    }
+
+    private fun mergeExtensions(swiftName: String) {
+        val index = types.indexOfFirst { it.name == swiftName }
+        if (index < 0) return
+        val added = extensionMembers.remove(swiftName) ?: return
+        types[index] = types[index].copy(members = types[index].members + added)
+    }
+
+    private fun clazz(c: KClass, outer: String?) {
+        // Value classes are not exported: they appear as `Any` wherever they are used.
+        if (c.hidden || c.isValue) return
+        val name = if (c.isCompanion) "${outer!!}.${c.objCName ?: c.name}" else ObjCExport.swiftClassName(outer, c.name, c.objCName)
+        val members = Members(name)
+        val selfType = name
+        val isProtocol = c.kind == KClassKind.INTERFACE
+
+        when (c.kind) {
+            KClassKind.OBJECT -> {
+                members.add(SwiftMember(SwiftMemberKind.INIT, "init", isStatic = true, kotlinName = c.name, source = c.source))
+                members.add(SwiftMember(SwiftMemberKind.PROPERTY, "shared", type = selfType, isStatic = true, source = c.source))
+            }
+            KClassKind.ENUM -> {
+                c.enumEntries.forEach { entry ->
+                    val swift = ObjCExport.enumEntryName(entry)
+                    members.add(SwiftMember(SwiftMemberKind.PROPERTY, swift, type = selfType, isStatic = true, kotlinName = entry, source = c.source))
+                    if (swift != entry) {
+                        report(Check.RENAMED, Severity.INFO, "Enum entry `$entry` is `$name.$swift` in Swift.", "$name.$swift", c.source)
+                    }
+                }
+                members.add(SwiftMember(SwiftMemberKind.METHOD, "values", type = "KotlinArray<$selfType>", isStatic = true, source = c.source))
+                members.add(SwiftMember(SwiftMemberKind.PROPERTY, "entries", type = "[$selfType]", isStatic = true, source = c.source))
+            }
+            KClassKind.CLASS -> if (!c.isSealed && !c.hasPrivateConstructor) {
+                val constructors = c.constructors.ifEmpty { listOf(KConstructor(emptyList(), c.source)) }
+                constructors.forEach { constructor(it, members, c) }
+            }
+            KClassKind.INTERFACE -> {
+                if (c.typeParameters.isNotEmpty()) {
+                    report(
+                        Check.INTERFACE_GENERICS_ERASED, Severity.WARNING,
+                        "`${c.name}<${c.typeParameters.joinToString()}>` is a protocol in Swift, and protocols have no generics: " +
+                            "every `${c.typeParameters.first()}` becomes `Any?`. An abstract class keeps them.",
+                        null, c.source,
+                    )
+                }
+            }
+        }
+
+        if (c.isSealed) {
+            report(
+                Check.SEALED_NOT_EXHAUSTIVE, Severity.INFO,
+                "Swift sees `$name` as a class hierarchy, so a `switch` over it needs a `default` case. SKIE can export it as a Swift enum.",
+                null, c.source,
+            )
+        }
+
+        val companion = c.nested.firstOrNull { it.isCompanion }
+        if (companion != null && !companion.hidden) {
+            val companionName = "$name.${companion.objCName ?: companion.name}"
+            members.add(SwiftMember(SwiftMemberKind.PROPERTY, "companion", type = companionName, isStatic = true, source = companion.source))
+        }
+
+        if (c.isData && c.kind == KClassKind.CLASS) {
+            val primary = c.constructors.firstOrNull()
+            if (primary != null) {
+                members.add(
+                    SwiftMember(
+                        SwiftMemberKind.METHOD, ObjCExport.memberName("copy", isProperty = false),
+                        parameters = primary.parameters.map { SwiftParameter(it.name, Types.direct(it.type)) },
+                        type = selfType, kotlinName = "copy", source = c.source,
+                    ),
+                )
+            }
+        }
+
+        c.properties.filterNot { it.hidden }.forEach { property(it, members, isStatic = false) }
+        c.functions.filterNot { it.hidden }.forEach { function(it, members, isStatic = false, facade = null) }
+
+        types += SwiftType(name, if (isProtocol) SwiftTypeKind.PROTOCOL else SwiftTypeKind.CLASS, members.list, c.name, c.source)
+        mergeExtensions(name)
+        c.nested.forEach { clazz(it, outer = name) }
+    }
+
+    private fun constructor(k: KConstructor, members: Members, c: KClass) {
+        val member = SwiftMember(
+            SwiftMemberKind.INIT, "init",
+            parameters = k.parameters.map { SwiftParameter(it.name, Types.direct(it.type)) },
+            kotlinName = c.name, source = k.source ?: c.source,
+        )
+        val added = members.add(member)
+        val key = "${members.container}.${added.selector}"
+        defaults(k.parameters, "${c.name}(...)", key, k.source ?: c.source, fix = null)
+        k.parameters.forEach { typeChecks(it.type, key, k.source ?: c.source) }
+    }
+
+    private fun function(f: KFunction, members: Members, isStatic: Boolean, facade: String?) {
+        val receiverParameter = if (isStatic && f.receiver != null) listOf(SwiftParameter("_", Types.direct(f.receiver))) else emptyList()
+        val parameters = receiverParameter + f.parameters.map { SwiftParameter(it.name, Types.direct(it.type)) }
+        val name = f.objCName ?: ObjCExport.memberName(f.name, isProperty = false, parameterCount = parameters.size)
+        val throwing = f.throwsAnnotation.isNotEmpty()
+        val returns = if (f.isSuspend) Types.asyncResult(f.returnType) else Types.returnType(f.returnType)
+        val member = members.add(
+            SwiftMember(
+                SwiftMemberKind.METHOD, name, parameters, returns,
+                isStatic = isStatic, isAsync = f.isSuspend, isThrowing = throwing || f.isSuspend,
+                kotlinName = f.name, source = f.source,
+            ),
+        )
+        val key = "${members.container}.${member.selector}"
+
+        if (member.name != f.name && f.objCName == null) {
+            report(Check.RENAMED, Severity.WARNING, "`${f.name}` is `${member.selector}` in Swift.", key, f.source)
+        }
+        if (facade != null) {
+            report(Check.TOP_LEVEL_FACADE, Severity.INFO, "Swift calls this as `$facade.${member.selector}`.", key, f.source)
+        }
+        defaults(f.parameters, f.name, key, f.source, Fix.AddOverloads(f.name))
+
+        val uncaught = f.bodyThrows.filterNot { thrown -> f.throwsAnnotation.any { covers(it, thrown) } }.distinct()
+        when {
+            uncaught.isNotEmpty() -> report(
+                Check.MISSING_THROWS, Severity.ERROR,
+                "`${f.name}` throws ${uncaught.joinToString { "`$it`" }}, which Swift cannot catch: the iOS app crashes. " +
+                    "With @Throws, Swift calls it with `try`.",
+                key, f.source, Fix.AddThrows((f.throwsAnnotation + uncaught).distinct()),
+            )
+            f.isSuspend && !throwing -> report(
+                Check.SUSPEND_ERRORS, Severity.INFO,
+                "Swift gets `async throws`, but only CancellationException becomes a Swift error; any other exception crashes the app.",
+                key, f.source,
+            )
+        }
+
+        f.receiver?.let { typeChecks(it, key, f.source) }
+        f.parameters.forEach { typeChecks(it.type, key, f.source) }
+        typeChecks(f.returnType, key, f.source)
+    }
+
+    private fun property(p: KProperty, members: Members, isStatic: Boolean, facade: String? = null) {
+        val name = p.objCName ?: ObjCExport.memberName(p.name, isProperty = true)
+        val member = members.add(
+            SwiftMember(
+                SwiftMemberKind.PROPERTY, name, type = Types.direct(p.type),
+                isStatic = isStatic, isReadOnly = !p.mutable, kotlinName = p.name, source = p.source,
+            ),
+        )
+        val key = "${members.container}.${member.selector}"
+        if (member.name != p.name && p.objCName == null) {
+            report(Check.RENAMED, Severity.WARNING, "`${p.name}` is `${member.name}` in Swift.", key, p.source)
+        }
+        if (facade != null) {
+            report(Check.TOP_LEVEL_FACADE, Severity.INFO, "Swift reads this as `$facade.${member.name}`.", key, p.source)
+        }
+        typeChecks(p.type, key, p.source)
+    }
+
+    private fun defaults(parameters: List<KParameter>, what: String, key: String, source: SourceRef?, fix: Fix?) {
+        val defaulted = parameters.filter { it.hasDefault }
+        if (defaulted.isEmpty()) return
+        report(
+            Check.DEFAULT_ARGUMENTS_LOST, Severity.WARNING,
+            "Swift must pass ${defaulted.joinToString { "`${it.name}`" }} to `$what`: default values don't exist in Swift.",
+            key, source, fix,
+        )
+    }
+
+    private fun typeChecks(type: KType, key: String, source: SourceRef?) {
+        Types.walk(type) { t, insideCollection ->
+            if (t !is KType.Class) return@walk
+            when {
+                t.own?.isValue == true -> report(
+                    Check.VALUE_CLASS_ERASED, Severity.WARNING,
+                    "Value class `${t.simpleName}` is `Any` in Swift: iOS loses its type and has to cast.", key, source,
+                )
+                t.fqName == "kotlin.Result" -> report(
+                    Check.VALUE_CLASS_ERASED, Severity.WARNING,
+                    "`Result` is a value class: Swift gets `Any?`. Return a sealed class (Success/Failure) or use @Throws.", key, source,
+                )
+                t.fqName in Types.listLike && t.arguments.any { it.nullable } -> report(
+                    Check.NULLABLE_ELEMENTS_ERASED, Severity.INFO,
+                    "Objective-C collections cannot hold nil, so `${t.simpleName}` with nullable elements loses its element type in Swift.",
+                    key, source,
+                )
+                t.nullable && !insideCollection && t.fqName in Types.boxes -> report(
+                    Check.BOXED_PRIMITIVE, Severity.INFO,
+                    "`${t.simpleName}?` is `${Types.boxes.getValue(t.fqName)}?` in Swift; read it with `.intValue`, `.boolValue`...",
+                    key, source,
+                )
+            }
+        }
+    }
+
+    private fun report(check: Check, severity: Severity, message: String, key: String?, source: SourceRef?, fix: Fix? = null) {
+        val diagnostic = Diagnostic(check, severity, message, key, source, fix)
+        if (diagnostic !in diagnostics) diagnostics += diagnostic
+    }
+
+    private fun covers(declared: String, thrown: String): Boolean {
+        val d = declared.substringAfterLast('.')
+        val t = thrown.substringAfterLast('.')
+        return d == t || d == "Throwable" || (d == "Exception" && t != "Error") ||
+            (d == "RuntimeException" && t in Types.runtimeExceptions) ||
+            (d == "IllegalStateException" && t == "IllegalStateException")
+    }
+
+    /** A container's members; a selector already taken gets a trailing underscore, as the compiler does. */
+    inner class Members(val container: String) {
+        val list = mutableListOf<SwiftMember>()
+
+        fun add(member: SwiftMember): SwiftMember {
+            var m = member
+            if (list.any { it.selector == m.selector && it.isStatic == m.isStatic && m.kind != SwiftMemberKind.INIT }) {
+                m = if (m.parameters.isEmpty()) m.copy(name = m.name + "_")
+                else m.copy(parameters = m.parameters.dropLast(1) + m.parameters.last().let { it.copy(label = it.label + "_") })
+                report(
+                    Check.NAME_CLASH, Severity.WARNING,
+                    "`${member.selector}` already exists in `$container`, so this one is `${m.selector}` in Swift.",
+                    "$container.${m.selector}", m.source, Fix.AddObjCName((m.kotlinName ?: m.name) + "2"),
+                )
+            }
+            list += m
+            return m
+        }
+    }
+}
+
+/** Kotlin type -> Swift type text, following Kotlin/Native's Objective-C mapping. */
+internal object Types {
+    private val primitives = mapOf(
+        "kotlin.Boolean" to "Bool", "kotlin.Byte" to "Int8", "kotlin.Short" to "Int16", "kotlin.Int" to "Int32",
+        "kotlin.Long" to "Int64", "kotlin.Float" to "Float", "kotlin.Double" to "Double", "kotlin.Char" to "UInt16",
+        "kotlin.UByte" to "UInt8", "kotlin.UShort" to "UInt16", "kotlin.UInt" to "UInt32", "kotlin.ULong" to "UInt64",
+    )
+    val boxes = mapOf(
+        "kotlin.Boolean" to "KotlinBoolean", "kotlin.Byte" to "KotlinByte", "kotlin.Short" to "KotlinShort",
+        "kotlin.Int" to "KotlinInt", "kotlin.Long" to "KotlinLong", "kotlin.Float" to "KotlinFloat",
+        "kotlin.Double" to "KotlinDouble", "kotlin.UByte" to "KotlinUByte", "kotlin.UShort" to "KotlinUShort",
+        "kotlin.UInt" to "KotlinUInt", "kotlin.ULong" to "KotlinULong",
+    )
+    val listLike = setOf("kotlin.collections.List", "kotlin.collections.Set", "kotlin.collections.Map")
+    val runtimeExceptions = setOf(
+        "RuntimeException", "IllegalArgumentException", "IllegalStateException", "IndexOutOfBoundsException",
+        "NoSuchElementException", "UnsupportedOperationException", "NumberFormatException", "NullPointerException",
+        "ArithmeticException", "ClassCastException", "ConcurrentModificationException",
+    )
+
+    /** A parameter, property or non-Unit return type. */
+    fun direct(t: KType): String = when (t) {
+        is KType.Class -> {
+            val primitive = primitives[t.fqName]
+            when {
+                primitive != null && !t.nullable -> primitive
+                t.fqName == "kotlin.Char" -> if (t.nullable) "Any?" else "UInt16"
+                else -> obj(t, optional = true)
+            }
+        }
+        else -> obj(t, optional = true)
+    }
+
+    /** A return type: `Unit` is no return value. */
+    fun returnType(t: KType): String? =
+        if (t is KType.Class && t.fqName == "kotlin.Unit" && !t.nullable) null else direct(t)
+
+    /** What `async` returns: the completion handler's value, boxed and never optional unless the Kotlin type is. */
+    fun asyncResult(t: KType): String? {
+        if (t is KType.Class && t.fqName == "kotlin.Unit" && !t.nullable) return null
+        return obj(t, optional = true)
+    }
+
+    /** An object type: generic argument, block parameter or boxed value. With [optional], nullability is kept. */
+    fun obj(t: KType, optional: Boolean): String {
+        val base = when (t) {
+            is KType.Class -> classType(t)
+            is KType.Function -> {
+                if (t.isSuspend) "any KotlinSuspendFunction${t.parameters.size}"
+                else {
+                    val params = t.parameters.joinToString(", ") { obj(it, optional = true) }
+                    val ret = if (t.returnType is KType.Class && t.returnType.fqName == "kotlin.Unit" && !t.returnType.nullable) "Void"
+                    else obj(t.returnType, optional = true)
+                    "($params) -> $ret"
+                }
+            }
+            is KType.TypeParameter -> when {
+                !t.ofClass -> if (t.hasNonNullBound && !t.nullable) "Any" else return if (optional) "Any?" else "Any"
+                t.hasNonNullBound && !t.nullable -> t.name
+                else -> return if (optional) "${t.name}?" else t.name
+            }
+            is KType.Unknown -> t.text.removeSuffix("?")
+        }
+        if (t is KType.Class && t.fqName == "kotlin.Result") return if (optional) "Any?" else "Any"
+        if (!t.nullable || !optional) return base
+        return when {
+            t is KType.Function -> "($base)?"
+            base.startsWith("any ") -> "($base)?"
+            else -> "$base?"
+        }
+    }
+
+    /** A generic argument of an Objective-C collection: nullable elements cannot be expressed and become `Any`. */
+    private fun element(t: KType): String = if (t.nullable) "Any" else obj(t, optional = false)
+
+    private fun classType(t: KType.Class): String {
+        t.own?.let { own ->
+            return when {
+                own.isValue -> "Any"
+                own.kind == KClassKind.INTERFACE -> "any ${own.swiftName}"
+                t.arguments.isNotEmpty() -> "${own.swiftName}<${t.arguments.joinToString(", ") { obj(it, optional = false) }}>"
+                else -> own.swiftName
+            }
+        }
+        boxes[t.fqName]?.let { return it }
+        val args = t.arguments
+        return when (t.fqName) {
+            "kotlin.String" -> "String"
+            "kotlin.Any" -> "Any"
+            "kotlin.Char" -> "Any"
+            "kotlin.Unit" -> "KotlinUnit"
+            "kotlin.Nothing" -> "KotlinNothing"
+            "kotlin.collections.List", "kotlin.collections.Collection", "kotlin.collections.Iterable" ->
+                "[${args.firstOrNull()?.let(::element) ?: "Any"}]"
+            "kotlin.collections.Set" -> "Set<${args.firstOrNull()?.let(::element) ?: "AnyHashable"}>"
+            "kotlin.collections.Map" -> "[${args.getOrNull(0)?.let(::element) ?: "AnyHashable"}: ${args.getOrNull(1)?.let(::element) ?: "Any"}]"
+            "kotlin.collections.MutableList" -> "NSMutableArray"
+            "kotlin.collections.MutableSet" -> "KotlinMutableSet<${args.firstOrNull()?.let(::element) ?: "AnyHashable"}>"
+            "kotlin.collections.MutableMap" ->
+                "KotlinMutableDictionary<${args.getOrNull(0)?.let(::element) ?: "AnyHashable"}, ${args.getOrNull(1)?.let(::element) ?: "Any"}>"
+            "kotlin.Array" -> "KotlinArray<${args.firstOrNull()?.let { obj(it, optional = false) } ?: "AnyObject"}>"
+            else -> {
+                val simple = t.simpleName
+                val prefixed = if (t.fqName.startsWith("kotlin.")) "Kotlin$simple" else simple
+                if (args.isEmpty()) prefixed else "$prefixed<${args.joinToString(", ") { obj(it, optional = false) }}>"
+            }
+        }
+    }
+
+    /** Visits [t] and its type arguments; the flag says whether the type sits inside a collection's arguments. */
+    fun walk(t: KType, insideCollection: Boolean = false, visit: (KType, Boolean) -> Unit) {
+        visit(t, insideCollection)
+        when (t) {
+            is KType.Class -> t.arguments.forEach { walk(it, true, visit) }
+            is KType.Function -> {
+                t.parameters.forEach { walk(it, true, visit) }
+                walk(t.returnType, true, visit)
+            }
+            else -> Unit
+        }
+    }
+}
