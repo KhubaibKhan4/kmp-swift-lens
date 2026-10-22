@@ -108,6 +108,8 @@ private fun objCName(owner: KtAnnotated): String? {
 
 private fun isHidden(owner: KtAnnotated): Boolean {
     if (annotation(owner, "HiddenFromObjC") != null) return true
+    // The Compose compiler hides every @Composable function and property from Objective-C (and so Swift).
+    if (annotation(owner, "Composable") != null) return true
     val deprecated = annotation(owner, "Deprecated") ?: return false
     return deprecated.valueArguments.any { it.getArgumentExpression()?.text?.endsWith("HIDDEN") == true }
 }

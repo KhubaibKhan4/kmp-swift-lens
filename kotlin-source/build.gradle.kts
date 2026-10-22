@@ -40,3 +40,14 @@ tasks.test {
     systemProperty("swiftlens.sampleDir", rootProject.file("sample").absolutePath)
     systemProperty("swiftlens.header", rootProject.file("groundtruth/src/test/resources/Shared.h").absolutePath)
 }
+
+// Accuracy on any project: -Pswiftlens.accuracy.sources=<src dir>[,<src dir>...] -Pswiftlens.accuracy.header=<.h>
+val accuracySources: String? = providers.gradleProperty("swiftlens.accuracy.sources").orNull
+val accuracyHeader: String? = providers.gradleProperty("swiftlens.accuracy.header").orNull
+tasks.test {
+    accuracySources?.let { systemProperty("swiftlens.accuracy.sources", it) }
+    accuracyHeader?.let { systemProperty("swiftlens.accuracy.header", it) }
+    // Different projects give different results: never reuse a cached run.
+    val givenProject = accuracyHeader != null
+    outputs.upToDateWhen { !givenProject }
+}

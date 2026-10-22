@@ -24,9 +24,17 @@ data class AccuracyReport(
 }
 
 object Accuracy {
-    fun compare(predicted: SwiftApi, actual: SwiftApi): AccuracyReport {
+    /**
+     * Compares [predicted] with [actual]. With [ownOnly], header types that come from dependencies are left out
+     * (unless predicted): the compiler adds every library class the module's API reaches, which source can't predict.
+     */
+    fun compare(predicted: SwiftApi, actual: SwiftApi, ownOnly: Boolean = false): AccuracyReport {
         val p = predicted.membersByKey()
-        val a = actual.membersByKey()
+        val predictedTypes = predicted.types.map { it.name }.toSet()
+        val a = actual.membersByKey().filterKeys { key ->
+            val type = key.substringBefore('.')
+            !ownOnly || type in predictedTypes || !isDependencyType(type)
+        }
         val matched = mutableListOf<String>()
         val different = linkedMapOf<String, Pair<String, String>>()
         val missing = mutableListOf<String>()
@@ -40,4 +48,11 @@ object Accuracy {
         }
         return AccuracyReport(matched, different, missing, (a.keys - p.keys).sorted())
     }
+
+    /**
+     * A type the compiler emitted for a dependency: other modules' classes carry their module name as a prefix
+     * (`Koin_coreKoin`, `Kotlinx_coroutines_coreFlow`), and stdlib bridges start with `Kotlin` (`KotlinThrowable`).
+     */
+    fun isDependencyType(swiftName: String): Boolean =
+        Regex("""^[A-Z][A-Za-z0-9]*_[a-z0-9_]+[A-Z]""").containsMatchIn(swiftName) || swiftName.startsWith("Kotlin")
 }
