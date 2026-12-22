@@ -6,9 +6,9 @@
 #import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 
-@class SharedBox<T>, SharedConfig, SharedCounter, SharedGreeter, SharedKotlinArray<T>, SharedKotlinByteArray, SharedKotlinByteIterator, SharedKotlinEnum<E>, SharedKotlinEnumCompanion, SharedKotlinException, SharedKotlinIllegalStateException, SharedKotlinPair<__covariant A, __covariant B>, SharedKotlinRuntimeException, SharedKotlinThrowable, SharedLevel, SharedLoadState, SharedLoadStateFailed, SharedLoadStateLoaded, SharedLoadStateLoading, SharedPoint, SharedRenamed, SharedSession, SharedSessionCompanion, SharedShape, SharedStatus, SharedUser;
+@class SharedBox<T>, SharedConfig, SharedCounter, SharedCrate<T>, SharedGreeter, SharedKotlinArray<T>, SharedKotlinByteArray, SharedKotlinByteIterator, SharedKotlinEnum<E>, SharedKotlinEnumCompanion, SharedKotlinException, SharedKotlinIllegalStateException, SharedKotlinPair<__covariant A, __covariant B>, SharedKotlinRuntimeException, SharedKotlinThrowable, SharedLevel, SharedLoadState, SharedLoadStateFailed, SharedLoadStateLoaded, SharedLoadStateLoading, SharedOuter, SharedOuterCompanion, SharedOuterMiddle, SharedOuterMiddleDeep, SharedOuterMiddleSingle, SharedPlayerEventCompanion, SharedPlayerEventError, SharedPlayerEventKind, SharedPlayerEventReady, SharedPoint, SharedRenamed, SharedSession, SharedSessionCompanion, SharedShape, SharedStatus, SharedUser;
 
-@protocol SharedKotlinComparable, SharedKotlinIterator;
+@protocol SharedKotlinComparable, SharedKotlinIterator, SharedOuterCallback, SharedPlayerEvent;
 
 NS_ASSUME_NONNULL_BEGIN
 #pragma clang diagnostic push
@@ -239,6 +239,27 @@ __attribute__((swift_name("Counter")))
 @end
 
 __attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Crate")))
+@interface SharedCrate<T> : SharedBase
+- (instancetype)initWithValue:(T)value __attribute__((swift_name("init(value:)"))) __attribute__((objc_designated_initializer));
+@property (readonly) T value __attribute__((swift_name("value")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("CrateLabel")))
+@interface SharedCrateLabel : SharedBase
+- (instancetype)initWithText:(NSString *)text __attribute__((swift_name("init(text:)"))) __attribute__((objc_designated_initializer));
+@property (readonly) NSString *text __attribute__((swift_name("text")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("CrateLid")))
+@interface SharedCrateLid<T> : SharedBase
+- (instancetype)initWith:(SharedCrate<T> *)receiver item:(T)item __attribute__((swift_name("init(_:item:)"))) __attribute__((objc_designated_initializer));
+@property (readonly) T item __attribute__((swift_name("item")));
+@end
+
+__attribute__((objc_subclassing_restricted))
 __attribute__((swift_name("Greeter")))
 @interface SharedGreeter : SharedBase
 - (instancetype)init __attribute__((swift_name("init()"))) __attribute__((objc_designated_initializer));
@@ -347,11 +368,149 @@ __attribute__((swift_name("NonNullBox")))
 @end
 
 __attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Outer")))
+@interface SharedOuter : SharedBase
+- (instancetype)init __attribute__((swift_name("init()"))) __attribute__((objc_designated_initializer));
++ (instancetype)new __attribute__((availability(swift, unavailable, message="use object initializers instead")));
+@property (class, readonly, getter=companion) SharedOuterCompanion *companion __attribute__((swift_name("companion")));
+- (SharedOuterMiddleDeep *)deepCallback:(id<SharedOuterCallback>)callback __attribute__((swift_name("deep(callback:)")));
+- (SharedOuterMiddle *)middle __attribute__((swift_name("middle()")));
+@end
+
+__attribute__((swift_name("OuterCallback")))
+@protocol SharedOuterCallback
+@required
+- (void)done __attribute__((swift_name("done()")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Outer.Companion")))
+@interface SharedOuterCompanion : SharedBase
++ (instancetype)alloc __attribute__((unavailable));
++ (instancetype)allocWithZone:(struct _NSZone *)zone __attribute__((unavailable));
++ (instancetype)companion __attribute__((swift_name("init()")));
+@property (class, readonly, getter=shared) SharedOuterCompanion *shared __attribute__((swift_name("shared")));
+- (SharedOuter *)create __attribute__((swift_name("create()")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Outer.CompanionInCompanion")))
+@interface SharedOuterCompanionInCompanion : SharedBase
+- (instancetype)init __attribute__((swift_name("init()"))) __attribute__((objc_designated_initializer));
++ (instancetype)new __attribute__((availability(swift, unavailable, message="use object initializers instead")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Outer.Middle")))
+@interface SharedOuterMiddle : SharedBase
+- (instancetype)init __attribute__((swift_name("init()"))) __attribute__((objc_designated_initializer));
++ (instancetype)new __attribute__((availability(swift, unavailable, message="use object initializers instead")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Outer.MiddleDeep")))
+@interface SharedOuterMiddleDeep : SharedBase
+- (instancetype)initWithId:(int32_t)id __attribute__((swift_name("init(id:)"))) __attribute__((objc_designated_initializer));
+@property (readonly) int32_t id __attribute__((swift_name("id")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Outer.MiddleDeepDeepest")))
+@interface SharedOuterMiddleDeepDeepest : SharedBase
+- (instancetype)init __attribute__((swift_name("init()"))) __attribute__((objc_designated_initializer));
++ (instancetype)new __attribute__((availability(swift, unavailable, message="use object initializers instead")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Outer.MiddleSingle")))
+@interface SharedOuterMiddleSingle : SharedBase
++ (instancetype)alloc __attribute__((unavailable));
++ (instancetype)allocWithZone:(struct _NSZone *)zone __attribute__((unavailable));
++ (instancetype)single __attribute__((swift_name("init()")));
+@property (class, readonly, getter=shared) SharedOuterMiddleSingle *shared __attribute__((swift_name("shared")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("Page")))
+@interface SharedPage : SharedBase
+- (instancetype)init __attribute__((swift_name("init()"))) __attribute__((objc_designated_initializer));
++ (instancetype)new __attribute__((availability(swift, unavailable, message="use object initializers instead")));
+- (SharedPlayerEventKind *)eventError:(SharedPlayerEventError *)error __attribute__((swift_name("event(error:)")));
+- (void)onLoadedBlock:(void (^)(void))block __attribute__((swift_name("onLoaded(block:)")));
+- (NSArray<SharedUser *> *)users __attribute__((swift_name("users()")));
+@end
+
+__attribute__((objc_subclassing_restricted))
 __attribute__((swift_name("Partly")))
 @interface SharedPartly : SharedBase
 - (instancetype)init __attribute__((swift_name("init()"))) __attribute__((objc_designated_initializer));
 + (instancetype)new __attribute__((availability(swift, unavailable, message="use object initializers instead")));
 - (int32_t)visible __attribute__((swift_name("visible()")));
+@end
+
+
+/** Protocols can't hold nested types in Swift, so classes nested in an interface get joined names. */
+__attribute__((swift_name("PlayerEvent")))
+@protocol SharedPlayerEvent
+@required
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("PlayerEventCompanion")))
+@interface SharedPlayerEventCompanion : SharedBase
++ (instancetype)alloc __attribute__((unavailable));
++ (instancetype)allocWithZone:(struct _NSZone *)zone __attribute__((unavailable));
++ (instancetype)companion __attribute__((swift_name("init()")));
+@property (class, readonly, getter=shared) SharedPlayerEventCompanion *shared __attribute__((swift_name("shared")));
+@property (readonly) id<SharedPlayerEvent> none __attribute__((swift_name("none")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("PlayerEventError")))
+@interface SharedPlayerEventError : SharedBase <SharedPlayerEvent>
+- (instancetype)initWithMessage:(NSString *)message __attribute__((swift_name("init(message:)"))) __attribute__((objc_designated_initializer));
+- (SharedPlayerEventError *)doCopyMessage:(NSString *)message __attribute__((swift_name("doCopy(message:)")));
+- (BOOL)isEqual:(id _Nullable)other __attribute__((swift_name("isEqual(_:)")));
+- (NSUInteger)hash __attribute__((swift_name("hash()")));
+- (NSString *)description __attribute__((swift_name("description()")));
+@property (readonly) NSString *message __attribute__((swift_name("message")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("PlayerEventError.Detail")))
+@interface SharedPlayerEventErrorDetail : SharedBase
+- (instancetype)initWithCode:(int32_t)code __attribute__((swift_name("init(code:)"))) __attribute__((objc_designated_initializer));
+@property (readonly) int32_t code __attribute__((swift_name("code")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("PlayerEventKind")))
+@interface SharedPlayerEventKind : SharedKotlinEnum<SharedPlayerEventKind *>
++ (instancetype)alloc __attribute__((unavailable));
++ (instancetype)allocWithZone:(struct _NSZone *)zone __attribute__((unavailable));
+- (instancetype)initWithName:(NSString *)name ordinal:(int32_t)ordinal __attribute__((swift_name("init(name:ordinal:)"))) __attribute__((objc_designated_initializer)) __attribute__((unavailable));
+@property (class, readonly) SharedPlayerEventKind *first __attribute__((swift_name("first")));
+@property (class, readonly) SharedPlayerEventKind *second __attribute__((swift_name("second")));
++ (SharedKotlinArray<SharedPlayerEventKind *> *)values __attribute__((swift_name("values()")));
+@property (class, readonly) NSArray<SharedPlayerEventKind *> *entries __attribute__((swift_name("entries")));
+@end
+
+__attribute__((swift_name("PlayerEventListener")))
+@protocol SharedPlayerEventListener
+@required
+- (void)onEventEvent:(id<SharedPlayerEvent>)event __attribute__((swift_name("onEvent(event:)")));
+@end
+
+__attribute__((objc_subclassing_restricted))
+__attribute__((swift_name("PlayerEventReady")))
+@interface SharedPlayerEventReady : SharedBase <SharedPlayerEvent>
++ (instancetype)alloc __attribute__((unavailable));
++ (instancetype)allocWithZone:(struct _NSZone *)zone __attribute__((unavailable));
++ (instancetype)ready __attribute__((swift_name("init()")));
+@property (class, readonly, getter=shared) SharedPlayerEventReady *shared __attribute__((swift_name("shared")));
+- (BOOL)isEqual:(id _Nullable)other __attribute__((swift_name("isEqual(_:)")));
+- (NSUInteger)hash __attribute__((swift_name("hash()")));
+- (NSString *)description __attribute__((swift_name("description()")));
 @end
 
 __attribute__((objc_subclassing_restricted))

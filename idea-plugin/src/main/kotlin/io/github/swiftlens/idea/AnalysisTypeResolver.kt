@@ -4,17 +4,19 @@ import com.intellij.openapi.diagnostic.logger
 import io.github.swiftlens.source.ResolvedType
 import io.github.swiftlens.source.TypeResolver
 import org.jetbrains.kotlin.analysis.api.KaSession
-import org.jetbrains.kotlin.analysis.api.analyze
+import org.jetbrains.kotlin.analysis.api.symbols.KaCallableSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassKind
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassSymbol
 import org.jetbrains.kotlin.analysis.api.symbols.KaClassLikeSymbol
 import org.jetbrains.kotlin.analysis.api.types.KaClassType
+import org.jetbrains.kotlin.analysis.api.types.KaErrorType
 import org.jetbrains.kotlin.analysis.api.types.KaFunctionType
 import org.jetbrains.kotlin.analysis.api.types.KaStarTypeProjection
 import org.jetbrains.kotlin.analysis.api.types.KaType
 import org.jetbrains.kotlin.analysis.api.types.KaTypeArgumentWithVariance
 import org.jetbrains.kotlin.analysis.api.types.KaTypeParameterType
 import org.jetbrains.kotlin.psi.KtCallableDeclaration
+import org.jetbrains.kotlin.psi.KtDeclaration
 import org.jetbrains.kotlin.psi.KtTypeReference
 
 /**
@@ -25,11 +27,16 @@ import org.jetbrains.kotlin.psi.KtTypeReference
 class AnalysisTypeResolver(private val exportedModuleDir: String) : TypeResolver {
 
     override fun declaredType(declaration: KtCallableDeclaration): ResolvedType? = safely {
-        analyze(declaration) { convert(declaration.returnType) }
+        KotlinAnalysis.analyze<ResolvedType?>(declaration) { session ->
+            // Through the symbol: `declaration.returnType` has a different signature in 2025.x.
+            with(session) { ((declaration as KtDeclaration).symbol as? KaCallableSymbol)?.let { convert(it.returnType) } }?.takeUnless { it.hasUnresolved() }
+        }
     }
 
     override fun typeOf(reference: KtTypeReference): ResolvedType? = safely {
-        analyze(reference) { convert(reference.type) }
+        KotlinAnalysis.analyze<ResolvedType?>(reference) { session ->
+            with(session) { convert(reference.type) }.takeUnless { it.hasUnresolved() }
+        }
     }
 
     private fun KaSession.convert(type: KaType): ResolvedType {
@@ -58,8 +65,17 @@ class AnalysisTypeResolver(private val exportedModuleDir: String) : TypeResolver
                 )
             }
             is KaTypeParameterType -> ResolvedType.TypeParameter(t.name.asString(), nullable)
+            is KaErrorType -> ResolvedType.Unknown(UNRESOLVED, nullable)
             else -> ResolvedType.Unknown(t.toString(), nullable)
         }
+    }
+
+    /** Code that doesn't compile, or a library that isn't synced: the source text says more than the error type. */
+    private fun ResolvedType.hasUnresolved(): Boolean = when (this) {
+        is ResolvedType.Class -> arguments.any { it.hasUnresolved() }
+        is ResolvedType.Function -> parameters.any { it.hasUnresolved() } || returnType.hasUnresolved()
+        is ResolvedType.Unknown -> text == UNRESOLVED
+        is ResolvedType.TypeParameter -> false
     }
 
     /** Where a class is declared, as the compiler names that module; `null` for the exported module itself. */
@@ -79,6 +95,7 @@ class AnalysisTypeResolver(private val exportedModuleDir: String) : TypeResolver
     }
 
     private companion object {
+        const val UNRESOLVED = "<unresolved>"
         val log = logger<AnalysisTypeResolver>()
     }
 }

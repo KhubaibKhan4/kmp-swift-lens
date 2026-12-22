@@ -29,8 +29,8 @@ class SwiftExportInspection : LocalInspectionTool() {
             .filter { it.source?.file == path && it.severity != Severity.INFO }
             .mapNotNull { d ->
                 val anchor = anchor(ktFile, d.source!!.offset) ?: return@mapNotNull null
-                val type = if (d.severity == Severity.ERROR) ProblemHighlightType.GENERIC_ERROR else ProblemHighlightType.WARNING
-                manager.createProblemDescriptor(anchor, message(d), isOnTheFly, quickFixes(d), type)
+                // The code compiles, so never a hard error: the level is the one set in Settings | Inspections.
+                manager.createProblemDescriptor(anchor, message(d), isOnTheFly, quickFixes(d, anchor), ProblemHighlightType.GENERIC_ERROR_OR_WARNING)
             }
             .toTypedArray()
     }
@@ -44,9 +44,12 @@ class SwiftExportInspection : LocalInspectionTool() {
     private fun message(d: Diagnostic): String =
         "Swift: ${d.message}" + (d.check.issue?.let { " ($it)" } ?: "")
 
-    private fun quickFixes(d: Diagnostic): Array<LocalQuickFix> = when (val fix = d.fix) {
+    private fun quickFixes(d: Diagnostic, anchor: PsiElement): Array<LocalQuickFix> = when (val fix = d.fix) {
         is Fix.AddThrows -> arrayOf(AddThrowsFix(fix))
-        is Fix.AddOverloads -> arrayOf(AddOverloadsFix())
+        is Fix.AddOverloads -> {
+            val function = PsiTreeUtil.getParentOfType(anchor, KtNamedFunction::class.java, false)
+            if (function != null && !AddOverloadsFix.overloads(function).isNullOrEmpty()) arrayOf(AddOverloadsFix()) else emptyArray()
+        }
         is Fix.AddObjCName -> arrayOf(AddObjCNameFix(fix))
         null -> emptyArray()
     }
@@ -115,7 +118,7 @@ class AddOverloadsFix : LocalQuickFix {
         val end = function.textRange.endOffset
         val lineStart = document.getLineStartOffset(document.getLineNumber(function.textRange.startOffset))
         val indent = document.getText(com.intellij.openapi.util.TextRange(lineStart, function.textRange.startOffset)).takeWhile { it == ' ' || it == '\t' }
-        document.insertString(end, overloads.joinToString("") { "\n\n$indent$it" })
+        document.insertString(end, overloads.joinToString("") { "\n\n$indent${it.replace("\n", "\n$indent")}" })
         PsiDocumentManager.getInstance(project).commitDocument(document)
     }
 
@@ -137,6 +140,8 @@ class AddOverloadsFix : LocalQuickFix {
             val typeParameters = function.typeParameterList?.text?.let { "$it " }.orEmpty()
             val receiver = function.receiverTypeReference?.text?.let { "$it." }.orEmpty()
             val name = function.name ?: return null
+            // An overload throws what the function throws, so Swift needs the same @Throws on it.
+            val throws = function.annotationEntries.firstOrNull { it.shortName?.asString() == "Throws" }?.let { "${it.text}\n" }.orEmpty()
             return (firstDefault until parameters.size).map { kept ->
                 val declared = parameters.take(kept).joinToString(", ") { it.text.substringBefore("=").trim() }
                 val call = parameters.joinToString(", ") { p ->
@@ -144,7 +149,7 @@ class AddOverloadsFix : LocalQuickFix {
                     "${p.name} = $value"
                 }
                 val signature = "${modifiers}fun $typeParameters$receiver$name($declared)" + (returnType?.let { ": $it" } ?: "")
-                "$signature = $name($call)"
+                "$throws$signature = $name($call)"
             }
         }
     }

@@ -49,6 +49,7 @@ dependencies {
         pluginVerifier()
         zipSigner()
     }
+    testImplementation(project(":groundtruth")) { exclude(group = "org.jetbrains.kotlin") }
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.opentest4j:opentest4j:1.3.0")
 }
@@ -76,6 +77,13 @@ intellijPlatform {
         ides {
             if (localIde != null) local(localIde)
             if (providers.gradleProperty("swiftlens.verifyRecommended").orNull == "true") recommended()
+            // e.g. -Pswiftlens.verifyIdes=IU:2025.1.7.2,IU:2025.2.6.3 to reproduce a Marketplace verification report.
+            providers.gradleProperty("swiftlens.verifyIdes").orNull?.split(',')?.filter { it.isNotBlank() }?.forEach {
+                val (type, version) = it.trim().split(':')
+                create(type, version)
+            }
+            // IDEs already unpacked on this machine: -Pswiftlens.verifyLocal=/path/to/ide[,/path/to/ide...]
+            providers.gradleProperty("swiftlens.verifyLocal").orNull?.split(',')?.filter { it.isNotBlank() }?.forEach { local(it.trim()) }
         }
     }
 }
@@ -94,6 +102,12 @@ tasks.named<org.jetbrains.intellij.platform.gradle.tasks.RunIdeTask>("runIde") {
 
 tasks.named<Test>("test") {
     maxHeapSize = "2g"
+    // ProjectAccuracyInIdeTest: a real module's src, its framework header, and jars its types come from.
+    listOf("sources", "header", "classpath").forEach { name ->
+        providers.gradleProperty("swiftlens.accuracy.$name").orNull?.let { systemProperty("swiftlens.accuracy.$name", it) }
+    }
+    val givenProject = providers.gradleProperty("swiftlens.accuracy.header").isPresent
+    outputs.upToDateWhen { !givenProject }
 }
 
 tasks.named<Zip>("buildPlugin") {

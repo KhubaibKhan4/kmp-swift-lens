@@ -13,6 +13,7 @@ import io.github.swiftlens.rules.LibraryClass
 import io.github.swiftlens.rules.ObjCExport
 import io.github.swiftlens.rules.OwnClass
 import io.github.swiftlens.rules.SourceRef
+import io.github.swiftlens.rules.withNullable
 import org.jetbrains.kotlin.lexer.KtModifierKeywordToken
 import org.jetbrains.kotlin.lexer.KtTokens
 import org.jetbrains.kotlin.psi.KtAnnotated
@@ -41,6 +42,8 @@ import org.jetbrains.kotlin.psi.KtTreeVisitorVoid
 import org.jetbrains.kotlin.psi.KtTryExpression
 import org.jetbrains.kotlin.psi.KtTypeParameterListOwner
 import org.jetbrains.kotlin.psi.KtTypeReference
+import org.jetbrains.kotlin.psi.KtTypeAlias
+import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtUserType
 
 /**
@@ -66,22 +69,37 @@ private fun KtModifierListOwner.has(token: KtModifierKeywordToken) = hasModifier
 private class OwnClassIndex(files: List<KtFile>) {
     val byName = mutableMapOf<String, Pair<String, OwnClass>>() // name -> (fqName, own)
 
+    /** Names more than one class has (`Error` in two sealed classes): only a resolver can tell which is meant. */
+    val ambiguous = mutableSetOf<String>()
+
+    /** The module's own typealiases without type parameters, by name and qualified name. */
+    val aliases = mutableMapOf<String, KtTypeReference>()
+
     init {
         files.forEach { file ->
             val pkg = file.packageFqName.asString()
-            fun visit(c: KtClassOrObject, outerKotlin: String?, outerSwift: String?) {
+            fun visit(c: KtClassOrObject, outerKotlin: String?, outerSwift: ObjCExport.OuterClass?) {
                 if (!KotlinSource.isExported(c)) return
                 val kotlinName = c.name ?: if (c is KtObjectDeclaration && c.isCompanion()) "Companion" else return
-                val swift = ObjCExport.swiftClassName(outerSwift, kotlinName, objCName(c))
+                val swift = ObjCExport.swiftClassName(outerSwift, kotlinName, objCName(c), kindOf(c) == KClassKind.INTERFACE)
                 val nested = if (outerKotlin == null) kotlinName else "$outerKotlin.$kotlinName"
                 val own = OwnClass(swift, kindOf(c), isValue(c))
                 val fq = if (pkg.isEmpty()) nested else "$pkg.$nested"
-                byName.putIfAbsent(kotlinName, fq to own)
-                byName[nested] = fq to own
+                // `Outer.Middle.Deep` can be written `Deep`, `Middle.Deep` or in full.
+                generateSequence(nested) { n -> n.substringAfter('.', "").ifEmpty { null } }.forEach { written ->
+                    val first = byName.putIfAbsent(written, fq to own)
+                    if (first != null && first.first != fq) ambiguous += written
+                }
                 byName[fq] = fq to own
-                c.declarations.filterIsInstance<KtClassOrObject>().filterNot { it is KtEnumEntry }.forEach { visit(it, nested, swift) }
+                val self = ObjCExport.OuterClass(swift, kindOf(c), c is KtClass && c.typeParameters.isNotEmpty())
+                c.declarations.filterIsInstance<KtClassOrObject>().filterNot { it is KtEnumEntry }.forEach { visit(it, nested, self) }
             }
             file.declarations.filterIsInstance<KtClassOrObject>().forEach { visit(it, null, null) }
+            file.declarations.filterIsInstance<KtTypeAlias>().filter { it.typeParameters.isEmpty() }.forEach { alias ->
+                val name = alias.name ?: return@forEach
+                val target = alias.getTypeReference() ?: return@forEach
+                aliases[if (pkg.isEmpty()) name else "$pkg.$name"] = target
+            }
         }
     }
 }
@@ -176,6 +194,7 @@ private class FileConverter(private val file: KtFile, private val index: OwnClas
             isData = c.hasModifier(KtTokens.DATA_KEYWORD),
             isValue = isValue(c),
             isCompanion = isCompanion,
+            isInner = c.hasModifier(KtTokens.INNER_KEYWORD),
             typeParameters = (c as? KtClass)?.typeParameters?.mapNotNull { it.name }.orEmpty(),
             constructors = constructors,
             hasPrivateConstructor = primary != null && !KotlinSource.isExported(primary) && constructors.isEmpty(),
@@ -292,6 +311,7 @@ private class FileConverter(private val file: KtFile, private val index: OwnClas
             if (callee.firstOrNull()?.isUpperCase() == true) resolve(callee, emptyList(), nullable = false, scope)
             else KType.Unknown("?")
         }
+        is KtNameReferenceExpression -> if (e.text == "Unit") KType.Class("kotlin.Unit") else KType.Unknown("?")
         else -> KType.Unknown("?")
     }
 
@@ -315,7 +335,15 @@ private class FileConverter(private val file: KtFile, private val index: OwnClas
             is KtUserType -> {
                 val name = generateSequence(element) { it.qualifier }.toList().reversed().joinToString(".") { it.referencedName.orEmpty() }
                 val arguments = element.typeArguments.map { a -> a.typeReference?.let { type(it, scope) } ?: KType.Unknown("*") }
+                if (name in index.ambiguous) resolver.typeOf(ref)?.let { return kotlinType(it, scope) }
                 val written = resolve(name, arguments, nullable, scope)
+                if (written is KType.Class && written.own == null) {
+                    // An own typealias is what it stands for: `OnLoaded` -> `() -> Unit`.
+                    index.aliases[written.fqName]?.takeIf { it !== ref }?.let { target ->
+                        val expanded = resolver.typeOf(ref)?.let { kotlinType(it, scope) } ?: type(target, Scope.EMPTY)
+                        return expanded.withNullable(nullable || expanded.nullable)
+                    }
+                }
                 // A library class or typealias: the resolver knows its module, its kind and what an alias stands for.
                 if (written is KType.Class && written.own == null && !written.fqName.startsWith("kotlin.")) {
                     resolver.typeOf(ref)?.let { return kotlinType(it, scope) }
@@ -344,8 +372,9 @@ private class FileConverter(private val file: KtFile, private val index: OwnClas
 
     private fun resolve(name: String, arguments: List<KType>, nullable: Boolean, scope: Scope): KType {
         scope.typeParameters[name]?.let { return it.copy(nullable = nullable) }
-        index.byName[name]?.let { (fq, own) -> return KType.Class(fq, arguments, nullable, own) }
         val first = name.substringBefore('.')
+        // An import wins over an own class that happens to share the simple name.
+        if (first !in imports) index.byName[name]?.let { (fq, own) -> return KType.Class(fq, arguments, nullable, own) }
         val fq = imports[first]?.let { it + name.removePrefix(first) }
             ?: DefaultImports.fqName(name)
             ?: if (pkg.isEmpty()) name else "$pkg.$name"

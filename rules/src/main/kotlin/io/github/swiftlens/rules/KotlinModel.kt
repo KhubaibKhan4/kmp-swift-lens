@@ -24,6 +24,7 @@ data class KClass(
     val isData: Boolean = false,
     val isValue: Boolean = false,
     val isCompanion: Boolean = false,
+    val isInner: Boolean = false,
     val typeParameters: List<String> = emptyList(),
     /** Primary and secondary constructors. Empty means the implicit no-argument one (unless [hasPrivateConstructor]). */
     val constructors: List<KConstructor> = emptyList(),
