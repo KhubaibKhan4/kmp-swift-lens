@@ -54,6 +54,20 @@ dependencies {
     testImplementation("org.opentest4j:opentest4j:1.3.0")
 }
 
+/** The newest section of CHANGELOG.md as HTML, for the Marketplace "What's New" tab. */
+val changeNotesHtml = providers.fileContents(rootProject.layout.projectDirectory.file("CHANGELOG.md")).asText.map { md ->
+    val section = md.substringAfter("\n## ").substringAfter("\n").substringBefore("\n## ").trim()
+    // A bullet goes on over its indented lines; text is HTML-escaped and `code` becomes <code>.
+    val bullets = mutableListOf<String>()
+    for (line in section.lines()) when {
+        line.startsWith("- ") -> bullets += line.removePrefix("- ").trim()
+        line.isNotBlank() && bullets.isNotEmpty() -> bullets[bullets.size - 1] += " " + line.trim()
+    }
+    fun html(text: String) = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace(Regex("`([^`]+)`"), "<code>$1</code>").replace(Regex("\\*\\*(.+?)\\*\\*"), "<b>$1</b>")
+    "<ul>" + bullets.joinToString("") { "<li>${html(it)}</li>" } + "</ul>"
+}
+
 intellijPlatform {
     buildSearchableOptions = false
     instrumentCode = false
@@ -63,6 +77,7 @@ intellijPlatform {
         id = "io.github.khubaibkhan4.kmpswiftlens"
         name = "KMP Swift Lens"
         version = project.version.toString()
+        changeNotes = changeNotesHtml
         vendor {
             name = providers.gradleProperty("swiftlens.vendorName")
             url = providers.gradleProperty("swiftlens.vendorUrl")
@@ -71,6 +86,18 @@ intellijPlatform {
             sinceBuild = "251"
             untilBuild = provider { null }
         }
+    }
+
+    // ./gradlew :idea-plugin:signPlugin — values come from CI secrets, never from files in the repo.
+    signing {
+        certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN")
+        privateKey = providers.environmentVariable("PRIVATE_KEY")
+        password = providers.environmentVariable("PRIVATE_KEY_PASSWORD")
+    }
+
+    // ./gradlew :idea-plugin:publishPlugin — needs a JetBrains Marketplace permanent token.
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
     }
 
     pluginVerification {
@@ -106,6 +133,7 @@ tasks.named<Test>("test") {
     listOf("sources", "header", "classpath").forEach { name ->
         providers.gradleProperty("swiftlens.accuracy.$name").orNull?.let { systemProperty("swiftlens.accuracy.$name", it) }
     }
+    providers.gradleProperty("swiftlens.listing").orNull?.let { systemProperty("swiftlens.listing", it) }
     val givenProject = providers.gradleProperty("swiftlens.accuracy.header").isPresent
     outputs.upToDateWhen { !givenProject }
 }

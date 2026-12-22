@@ -1,0 +1,30 @@
+# Releasing KMP Swift Lens
+
+## Your steps (accounts and decisions only you can make)
+
+- [ ] **Try it in the IDE** on a real project: `./gradlew :idea-plugin:runIde -Pswiftlens.openProject=/path/to/project`.
+- [ ] **GitHub repo** `KhubaibKhan4/kmp-swift-lens`, public: the vendor link on the Marketplace points to it
+      (`swiftlens.vendorUrl`). Commits before `release-prep` carry this Mac's hostname as the author email.
+- [ ] **License**: there is no LICENSE file yet. JetBrains Marketplace asks for a license when you upload.
+- [ ] **Upload** `idea-plugin/build/distributions/kmp-swift-lens-<version>.zip` at plugins.jetbrains.com → Upload plugin.
+      The first version has to be uploaded by hand; the plugin id `io.github.khubaibkhan4.kmpswiftlens` is permanent.
+- [ ] Add `docs/screenshots/*.png` and paste `docs/marketplace/privacy-policy.html` into the privacy policy field.
+- [ ] Tag `v<version>` and make a GitHub release with the zip.
+
+## Build steps
+
+- [ ] `CHANGELOG.md`: the newest section becomes "What's New".
+- [ ] `./gradlew build :idea-plugin:verifyPlugin -Pswiftlens.verifyRecommended=true` (downloads several GB of IDEs), or
+      `-Pswiftlens.verifyLocal=<ide>[,<ide>...]` with IDEs already on disk. **Always include a 2025.x IDE**: Kotlin's
+      Analysis API differs between 2025.x and 2026.2 (see `KotlinAnalysis.java`).
+- [ ] `./gradlew :idea-plugin:buildPlugin`
+- [ ] Screenshots: `./gradlew :idea-plugin:test --tests '*ListingRender*' -Pswiftlens.listing=true`, then copy
+      `idea-plugin/build/listing/*.png` to `docs/screenshots/`.
+
+## Marketplace listing
+
+**Name:** KMP Swift Lens
+
+**Tags:** Kotlin Multiplatform, Swift, iOS, Kotlin/Native, Inspection
+
+**Description:** from `plugin.xml`. **Privacy:** no data collected, no network use (`PRIVACY.md`).

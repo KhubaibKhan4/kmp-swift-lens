@@ -1,17 +1,38 @@
+<div align="center">
+
+<img src="idea-plugin/src/main/resources/META-INF/pluginIcon.svg" width="96" alt="KMP Swift Lens icon">
+
 # KMP Swift Lens
 
-**See your Kotlin the way iOS sees it.** An Android Studio / IntelliJ IDEA plugin for Kotlin Multiplatform
-developers whose shared code is used from Swift.
+**See your Kotlin the way iOS sees it.**
 
-- **Swift Lens** tool window: the Swift version of the declaration under the caret, as Kotlin/Native's
-  Objective-C export produces it. No framework build, no Xcode, works on any OS.
+An Android Studio and IntelliJ IDEA plugin (2025.1 or newer) for Kotlin Multiplatform developers whose shared code is
+used from Swift.
+
+<img src="docs/screenshots/01-swift-lens.png" alt="Kotlin code in the editor next to its Swift version in the Swift Lens tool window" width="900">
+
+</div>
+
+## Features
+
+- **Swift Lens** tool window: the Swift version of the declaration under the caret, as Kotlin/Native's Objective-C
+  export produces it. No framework build, no Xcode, works on any OS.
 - Warnings in the editor for what crashes or gets awkward in Swift, with quick fixes:
   - an exception without `@Throws` crashes the iOS app → **Add @Throws**
   - default arguments don't exist in Swift → **Add overloads**
-  - renamed members (`copy` → `doCopy()`, `description` → `description_`), name clashes (`add(amount_:)`),
-    value classes and `Result` exported as `Any`, generic interfaces erased, sealed classes not exhaustive.
+  - overloads that clash (`add(amount_:)`) → **Rename for Swift with @ObjCName**
+  - renamed members (`copy` → `doCopy()`, `description` → `description_`), value classes and `Result` exported as
+    `Any`, generic interfaces erased.
+- Notes in the tool window: `suspend` errors, boxed numbers, sealed classes, top-level functions.
+- Modules without an iOS or other Apple target are left alone.
 
-Status: Phase 0 (spike). Not published.
+<img src="docs/screenshots/02-sealed-interface.png" alt="A sealed interface and the class names Swift sees" width="900">
+
+## What it doesn't cover yet
+
+- It predicts the **Objective-C export**, the one projects use by default. Kotlin's newer Swift export and SKIE change
+  some of what Swift sees.
+- One Gradle module at a time: classes another module adds to the framework with `export(...)` aren't listed.
 
 ## How it works
 
@@ -20,11 +41,11 @@ Status: Phase 0 (spike). Not published.
 | `rules` | Pure Kotlin. Exported declarations → the Swift API, plus the problems in it. |
 | `kotlin-source` | Kotlin PSI → `rules` model. Used by the IDE plugin and the headless tests. |
 | `groundtruth` | Reads a real framework header into the same Swift API model, to measure accuracy. |
-| `idea-plugin` | Tool window, inspection, quick fixes. |
+| `idea-plugin` | Tool window, inspection, quick fixes; types come from the Kotlin plugin's Analysis API. |
 | `sample` | A KMP project whose iOS framework header is the ground truth (`groundtruth/src/test/resources/Shared.h`). |
 
-The accuracy test predicts the sample's Swift API from its Kotlin source and compares every declaration with the
-compiler's header: currently **97/97 match**.
+The accuracy test predicts the sample's Swift API from its Kotlin source and requires every declaration to match the
+compiler's header: **137/137**. `ProjectAccuracyInIdeTest` does the same for any project.
 
 ## Development
 
@@ -36,3 +57,4 @@ cp sample/build/bin/iosSimulatorArm64/debugFramework/Shared.framework/Headers/Sh
 ```
 
 Set your IDE in the git-ignored `local.properties`: `swiftlens.ideaLocalPath=/Applications/Android Studio.app`.
+Releasing is described in [RELEASE.md](RELEASE.md).
