@@ -41,7 +41,9 @@ class ListingRenderTest : BasePlatformTestCase() {
             myFixture.addFileToProject("shared/src/commonMain/kotlin/shop/$name.kt", code.trimIndent()).virtualFile,
         )
         myFixture.editor.caretModel.moveToOffset(myFixture.file.text.indexOf(caret))
-        myFixture.doHighlighting()
+        // Nothing red in a listing picture: an error here means the fixture lacks something the code needs.
+        val errors = myFixture.doHighlighting(com.intellij.lang.annotation.HighlightSeverity.ERROR).map { it.description }
+        assertEmpty(errors)
         val panel = SwiftLensPanel(project)
         Disposer.register(testRootDisposable, panel)
         val until = System.currentTimeMillis() + 3000
@@ -63,6 +65,16 @@ class ListingRenderTest : BasePlatformTestCase() {
         val stdlib = File(com.intellij.openapi.application.PathManager.getJarPathForClass(Unit::class.java)!!)
         com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess.allowRootAccess(testRootDisposable, stdlib.path)
         com.intellij.testFramework.PsiTestUtil.addLibrary(module, stdlib.name, stdlib.parent, stdlib.name)
+        // The test project has no JDK; the standard library's classes need these from it.
+        val jdk = File.createTempFile("jdk", ".jar").apply { deleteOnExit() }
+        java.util.zip.ZipOutputStream(jdk.outputStream()).use { zip ->
+            listOf("java/io/Serializable", "java/lang/Object", "java/lang/String", "java/lang/Comparable", "java/lang/CharSequence").forEach { name ->
+                zip.putNextEntry(java.util.zip.ZipEntry("$name.class"))
+                ClassLoader.getSystemResourceAsStream("$name.class")!!.use { it.copyTo(zip) }
+            }
+        }
+        com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess.allowRootAccess(testRootDisposable, jdk.path, jdk.canonicalPath)
+        com.intellij.testFramework.PsiTestUtil.addLibrary(module, jdk.name, jdk.parent, jdk.name)
         shot("CartRepository", """
             package shop
 
