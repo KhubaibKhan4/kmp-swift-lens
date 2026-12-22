@@ -85,6 +85,8 @@ sealed interface KType {
         override val nullable: Boolean = false,
         /** Set for classes declared in the exported module; `null` for library classes. */
         val own: OwnClass? = null,
+        /** What's known about a class from another module, when a resolver could tell; `null` otherwise. */
+        val library: LibraryClass? = null,
     ) : KType {
         val simpleName: String get() = fqName.substringAfterLast('.')
     }
@@ -107,6 +109,13 @@ sealed interface KType {
     /** `*` projection or something that could not be resolved. */
     data class Unknown(val text: String, override val nullable: Boolean = false) : KType
 }
+
+/** A class from another module (a library or another Gradle module), as far as the export needs it. */
+data class LibraryClass(
+    /** The module's name as the compiler knows it (`io.insert-koin:koin-core`, `ui`); `null` if unknown. */
+    val moduleName: String?,
+    val isInterface: Boolean = false,
+)
 
 /** What the rules need to know about a class declared in the exported module. */
 data class OwnClass(

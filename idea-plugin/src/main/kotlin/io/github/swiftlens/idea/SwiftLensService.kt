@@ -45,7 +45,7 @@ class SwiftLensService(private val project: Project) {
                 }
                 found
             }
-        return ObjCExport.export(KotlinSource.module(files))
+        return ObjCExport.export(KotlinSource.module(files, AnalysisTypeResolver(moduleDir.path)))
     }
 
     companion object {

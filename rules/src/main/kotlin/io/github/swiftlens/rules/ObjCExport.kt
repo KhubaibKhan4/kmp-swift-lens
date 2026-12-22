@@ -440,10 +440,29 @@ internal object Types {
             "kotlin.Array" -> "KotlinArray<${args.firstOrNull()?.let { obj(it, optional = false) } ?: "AnyObject"}>"
             else -> {
                 val simple = t.simpleName
-                val prefixed = if (t.fqName.startsWith("kotlin.")) "Kotlin$simple" else simple
-                if (args.isEmpty()) prefixed else "$prefixed<${args.joinToString(", ") { obj(it, optional = false) }}>"
+                val library = t.library
+                val prefixed = when {
+                    t.fqName.startsWith("kotlin.") -> "Kotlin$simple"
+                    // Apple's frameworks keep their Objective-C names: UIViewController, NSData.
+                    t.fqName.startsWith("platform.") -> simple
+                    library?.moduleName != null -> modulePrefix(library.moduleName) + simple
+                    else -> simple
+                }
+                val generic = if (args.isEmpty()) prefixed else "$prefixed<${args.joinToString(", ") { obj(it, optional = false) }}>"
+                if (library?.isInterface == true) "any $generic" else generic
             }
         }
+    }
+
+    /**
+     * The prefix the compiler gives classes of a module that isn't exported into the framework: the module's name
+     * after its group, as an identifier, capitalized. `io.insert-koin:koin-core` → `Koin_core`,
+     * `org.jetbrains.kotlinx:kotlinx-coroutines-core` → `Kotlinx_coroutines_core`, a Gradle module `ui` → `Ui`.
+     */
+    fun modulePrefix(moduleName: String): String {
+        val name = moduleName.substringAfterLast(':')
+        val identifier = name.map { if (it.isLetterOrDigit()) it else '_' }.joinToString("")
+        return identifier.replaceFirstChar { it.uppercaseChar() }
     }
 
     /** Visits [t] and its type arguments; the flag says whether the type sits inside a collection's arguments. */
