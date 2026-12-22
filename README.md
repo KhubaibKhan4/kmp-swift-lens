@@ -64,3 +64,7 @@ cp sample/build/bin/iosSimulatorArm64/debugFramework/Shared.framework/Headers/Sh
 
 Set your IDE in the git-ignored `local.properties`: `swiftlens.ideaLocalPath=/Applications/Android Studio.app`.
 Releasing is described in [RELEASE.md](RELEASE.md).
+
+## License
+
+[Apache License 2.0](LICENSE) © 2026 Khubaib Khan

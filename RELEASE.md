@@ -5,7 +5,7 @@
 - [ ] **Try it in the IDE** on a real project: `./gradlew :idea-plugin:runIde -Pswiftlens.openProject=/path/to/project`.
 - [ ] **GitHub repo** `KhubaibKhan4/kmp-swift-lens`, public: the vendor link on the Marketplace points to it
       (`swiftlens.vendorUrl`). Commits before `release-prep` carry this Mac's hostname as the author email.
-- [ ] **License**: there is no LICENSE file yet. JetBrains Marketplace asks for a license when you upload.
+- [x] **License**: Apache 2.0, as the other plugins. The Marketplace needs the public repo as its source code link.
 - [ ] **Upload** `idea-plugin/build/distributions/kmp-swift-lens-<version>.zip` at plugins.jetbrains.com → Upload plugin.
       The first version has to be uploaded by hand; the plugin id `io.github.khubaibkhan4.kmpswiftlens` is permanent.
 - [ ] Add the four `docs/screenshots/*.png` (2560×1600, twice the Marketplace's 1280×800) in order, and paste `docs/marketplace/privacy-policy.html` into the privacy policy field.
