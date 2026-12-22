@@ -8,7 +8,7 @@
 - [ ] **License**: there is no LICENSE file yet. JetBrains Marketplace asks for a license when you upload.
 - [ ] **Upload** `idea-plugin/build/distributions/kmp-swift-lens-<version>.zip` at plugins.jetbrains.com → Upload plugin.
       The first version has to be uploaded by hand; the plugin id `io.github.khubaibkhan4.kmpswiftlens` is permanent.
-- [ ] Add `docs/screenshots/*.png` and paste `docs/marketplace/privacy-policy.html` into the privacy policy field.
+- [ ] Add the four `docs/screenshots/*.png` (2560×1600, twice the Marketplace's 1280×800) in order, and paste `docs/marketplace/privacy-policy.html` into the privacy policy field.
 - [ ] Tag `v<version>` and make a GitHub release with the zip.
 
 ## Build steps
@@ -18,8 +18,8 @@
       `-Pswiftlens.verifyLocal=<ide>[,<ide>...]` with IDEs already on disk. **Always include a 2025.x IDE**: Kotlin's
       Analysis API differs between 2025.x and 2026.2 (see `KotlinAnalysis.java`).
 - [ ] `./gradlew :idea-plugin:buildPlugin`
-- [ ] Screenshots: `./gradlew :idea-plugin:test --tests '*ListingRender*' -Pswiftlens.listing=true`, then copy
-      `idea-plugin/build/listing/*.png` to `docs/screenshots/`.
+- [ ] Screenshots: `./gradlew :idea-plugin:test --tests '*ListingRender*' -Pswiftlens.listing=true`, then
+      `python3 tools/listing/make_listing.py idea-plugin/build/listing docs` (also writes `docs/banner.png`, 1920×1080).
 
 ## Marketplace listing
 

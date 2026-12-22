@@ -9,7 +9,7 @@
 An Android Studio and IntelliJ IDEA plugin (2025.1 or newer) for Kotlin Multiplatform developers whose shared code is
 used from Swift.
 
-<img src="docs/screenshots/01-swift-lens.png" alt="Kotlin code in the editor next to its Swift version in the Swift Lens tool window" width="900">
+<img src="docs/banner.png" alt="KMP Swift Lens: your Kotlin, seen from Swift" width="900">
 
 </div>
 
@@ -26,7 +26,13 @@ used from Swift.
 - Notes in the tool window: `suspend` errors, boxed numbers, sealed classes, top-level functions.
 - Modules without an iOS or other Apple target are left alone.
 
-<img src="docs/screenshots/02-sealed-interface.png" alt="A sealed interface and the class names Swift sees" width="900">
+<img src="docs/screenshots/01-swift-lens.png" alt="Kotlin code in the editor next to its Swift version in the Swift Lens tool window" width="900">
+
+<img src="docs/screenshots/02-quick-fixes.png" alt="A function that crashes the iOS app, before and after adding @Throws" width="900">
+
+<img src="docs/screenshots/03-swift-names.png" alt="A sealed interface and the class names Swift sees" width="900">
+
+<img src="docs/screenshots/04-surprises.png" alt="Renamed members, a clashing overload and a Result that becomes Any" width="900">
 
 ## What it doesn't cover yet
 
