@@ -15,10 +15,21 @@ object ObjCExport {
         return ExportResult(SwiftApi(exporter.types), exporter.diagnostics)
     }
 
-    /** Swift name of a class: its `@ObjCName`, or its name, nested under its outer classes (`LoadState.Failed`). */
-    fun swiftClassName(outerSwiftName: String?, name: String, objCName: String? = null): String {
+    /**
+     * Swift name of a class: its `@ObjCName`, or its name, nested under its outer class (`LoadState.Failed`). Swift
+     * nests one level only, and neither protocols nor generic classes can hold or be nested types; there the compiler
+     * joins the names: `Outer.MiddleDeep`, `PlayerEventReady` in an interface, `BoxLabel` in `Box<T>`.
+     */
+    fun swiftClassName(outer: OuterClass?, name: String, objCName: String? = null, isInterface: Boolean = false): String {
         val own = objCName ?: name
-        return if (outerSwiftName == null) own else "$outerSwiftName.$own"
+        if (outer == null) return own
+        val nests = outer.canNest && !isInterface && '.' !in outer.swiftName
+        return if (nests) "${outer.swiftName}.$own" else outer.swiftName + own.replaceFirstChar { it.uppercaseChar() }
+    }
+
+    /** The class around a nested one; [canNest] is false for interfaces and generic classes. */
+    data class OuterClass(val swiftName: String, val canNest: Boolean) {
+        constructor(swiftName: String, kind: KClassKind, isGeneric: Boolean) : this(swiftName, kind != KClassKind.INTERFACE && !isGeneric)
     }
 
     /** Container of a file's top-level declarations: `Greeter.kt` -> `GreeterKt`. */
@@ -67,11 +78,11 @@ private class Exporter {
             val ownReceiver = (fn.receiver as? KType.Class)?.own
             if (ownReceiver != null) {
                 val members = Members(ownReceiver.swiftName)
-                function(fn, members, isStatic = false, facade = null)
+                function(fn, members, isStatic = false, facade = null, siblings = file.functions)
                 extensionMembers.getOrPut(ownReceiver.swiftName) { mutableListOf() } += members.list
                 mergeExtensions(ownReceiver.swiftName)
             } else {
-                function(fn, facadeMembers, isStatic = true, facade = facade)
+                function(fn, facadeMembers, isStatic = true, facade = facade, siblings = file.functions)
             }
         }
         file.properties.filterNot { it.hidden }.forEach { prop ->
@@ -95,10 +106,11 @@ private class Exporter {
         types[index] = types[index].copy(members = types[index].members + added)
     }
 
-    private fun clazz(c: KClass, outer: String?) {
+    private fun clazz(c: KClass, outer: ObjCExport.OuterClass?, outerType: String? = null) {
         // Value classes are not exported: they appear as `Any` wherever they are used.
         if (c.hidden || c.isValue) return
-        val name = if (c.isCompanion) "${outer!!}.${c.objCName ?: c.name}" else ObjCExport.swiftClassName(outer, c.name, c.objCName)
+        val name = ObjCExport.swiftClassName(outer, c.name, c.objCName, c.kind == KClassKind.INTERFACE)
+        val self = ObjCExport.OuterClass(name, c.kind, c.typeParameters.isNotEmpty())
         val members = Members(name)
         val selfType = name
         val isProtocol = c.kind == KClassKind.INTERFACE
@@ -121,7 +133,7 @@ private class Exporter {
             }
             KClassKind.CLASS -> if (!c.isSealed && !c.hasPrivateConstructor) {
                 val constructors = c.constructors.ifEmpty { listOf(KConstructor(emptyList(), c.source)) }
-                constructors.forEach { constructor(it, members, c) }
+                constructors.forEach { constructor(it, members, c, outerType.takeIf { c.isInner }) }
             }
             KClassKind.INTERFACE -> {
                 if (c.typeParameters.isNotEmpty()) {
@@ -144,8 +156,9 @@ private class Exporter {
         }
 
         val companion = c.nested.firstOrNull { it.isCompanion }
-        if (companion != null && !companion.hidden) {
-            val companionName = "$name.${companion.objCName ?: companion.name}"
+        // A protocol has no `companion`: Swift reaches it as `PlayerEventCompanion.shared`.
+        if (companion != null && !companion.hidden && !isProtocol) {
+            val companionName = ObjCExport.swiftClassName(self, companion.name, companion.objCName)
             members.add(SwiftMember(SwiftMemberKind.PROPERTY, "companion", type = companionName, isStatic = true, source = companion.source))
         }
 
@@ -163,17 +176,19 @@ private class Exporter {
         }
 
         c.properties.filterNot { it.hidden }.forEach { property(it, members, isStatic = false) }
-        c.functions.filterNot { it.hidden }.forEach { function(it, members, isStatic = false, facade = null) }
+        c.functions.filterNot { it.hidden }.forEach { function(it, members, isStatic = false, facade = null, siblings = c.functions) }
 
         types += SwiftType(name, if (isProtocol) SwiftTypeKind.PROTOCOL else SwiftTypeKind.CLASS, members.list, c.name, c.source)
         mergeExtensions(name)
-        c.nested.forEach { clazz(it, outer = name) }
+        val type = if (c.typeParameters.isEmpty()) name else "$name<${c.typeParameters.joinToString(", ")}>"
+        c.nested.forEach { clazz(it, outer = self, outerType = type) }
     }
 
-    private fun constructor(k: KConstructor, members: Members, c: KClass) {
+    private fun constructor(k: KConstructor, members: Members, c: KClass, outerType: String?) {
         val member = SwiftMember(
             SwiftMemberKind.INIT, "init",
-            parameters = k.parameters.map { SwiftParameter(it.name, Types.direct(it.type)) },
+            // An inner class's constructor takes the outer instance first.
+            parameters = listOfNotNull(outerType?.let { SwiftParameter("_", it) }) + k.parameters.map { SwiftParameter(it.name, Types.direct(it.type)) },
             kotlinName = c.name, source = k.source ?: c.source,
         )
         val added = members.add(member)
@@ -183,7 +198,7 @@ private class Exporter {
         k.parameters.forEach { typeChecks(it.type, "parameter `${it.name}`", key, k.source ?: c.source, reportBoxed = false) }
     }
 
-    private fun function(f: KFunction, members: Members, isStatic: Boolean, facade: String?) {
+    private fun function(f: KFunction, members: Members, isStatic: Boolean, facade: String?, siblings: List<KFunction>) {
         val receiverParameter = if (isStatic && f.receiver != null) listOf(SwiftParameter("_", Types.direct(f.receiver))) else emptyList()
         val parameters = receiverParameter + f.parameters.map { SwiftParameter(it.name, Types.direct(it.type)) }
         val name = f.objCName ?: ObjCExport.memberName(f.name, isProperty = false, parameterCount = parameters.size)
@@ -205,7 +220,7 @@ private class Exporter {
         if (facade != null) {
             report(Check.TOP_LEVEL_FACADE, Severity.INFO, "Swift calls this as `$facade.${member.selector}`.", key, f.source)
         }
-        defaults(f.parameters, f.name, key, f.source, Fix.AddOverloads(f.name))
+        if (!hasOverloadWithoutDefaults(f, siblings)) defaults(f.parameters, f.name, key, f.source, Fix.AddOverloads(f.name))
 
         val uncaught = f.bodyThrows.filterNot { thrown -> f.throwsAnnotation.any { covers(it, thrown) } }.distinct()
         when {
@@ -243,6 +258,16 @@ private class Exporter {
             report(Check.TOP_LEVEL_FACADE, Severity.INFO, "Swift reads this as `$facade.${member.name}`.", key, p.source)
         }
         typeChecks(p.type, "`${p.name}`", key, p.source)
+    }
+
+    /** Swift can already leave the defaults out: an overload takes only the parameters before them. */
+    private fun hasOverloadWithoutDefaults(f: KFunction, siblings: List<KFunction>): Boolean {
+        val required = f.parameters.takeWhile { !it.hasDefault }
+        if (f.parameters.drop(required.size).any { !it.hasDefault }) return false
+        return siblings.any { other ->
+            other !== f && !other.hidden && other.name == f.name && other.receiver == f.receiver &&
+                other.parameters.map { it.name to it.type } == required.map { it.name to it.type }
+        }
     }
 
     private fun defaults(parameters: List<KParameter>, what: String, key: String, source: SourceRef?, fix: Fix?) {
@@ -398,7 +423,7 @@ internal object Types {
                 t.hasNonNullBound && !t.nullable -> t.name
                 else -> return if (optional) "${t.name}?" else t.name
             }
-            is KType.Unknown -> t.text.removeSuffix("?")
+            is KType.Unknown -> t.text.removeSuffix("?").ifEmpty { "<unknown>" }
         }
         if (t is KType.Class && t.fqName == "kotlin.Result") return if (optional) "Any?" else "Any"
         if (!t.nullable || !optional) return base
@@ -440,10 +465,29 @@ internal object Types {
             "kotlin.Array" -> "KotlinArray<${args.firstOrNull()?.let { obj(it, optional = false) } ?: "AnyObject"}>"
             else -> {
                 val simple = t.simpleName
-                val prefixed = if (t.fqName.startsWith("kotlin.")) "Kotlin$simple" else simple
-                if (args.isEmpty()) prefixed else "$prefixed<${args.joinToString(", ") { obj(it, optional = false) }}>"
+                val library = t.library
+                val prefixed = when {
+                    t.fqName.startsWith("kotlin.") -> "Kotlin$simple"
+                    // Apple's frameworks keep their Objective-C names: UIViewController, NSData.
+                    t.fqName.startsWith("platform.") -> simple
+                    library?.moduleName != null -> modulePrefix(library.moduleName) + simple
+                    else -> simple
+                }
+                val generic = if (args.isEmpty()) prefixed else "$prefixed<${args.joinToString(", ") { obj(it, optional = false) }}>"
+                if (library?.isInterface == true) "any $generic" else generic
             }
         }
+    }
+
+    /**
+     * The prefix the compiler gives classes of a module that isn't exported into the framework: the module's name
+     * after its group, as an identifier, capitalized. `io.insert-koin:koin-core` → `Koin_core`,
+     * `org.jetbrains.kotlinx:kotlinx-coroutines-core` → `Kotlinx_coroutines_core`, a Gradle module `ui` → `Ui`.
+     */
+    fun modulePrefix(moduleName: String): String {
+        val name = moduleName.substringAfterLast(':')
+        val identifier = name.map { if (it.isLetterOrDigit()) it else '_' }.joinToString("")
+        return identifier.replaceFirstChar { it.uppercaseChar() }
     }
 
     /** Visits [t] and its type arguments; the flag says whether the type sits inside a collection's arguments. */

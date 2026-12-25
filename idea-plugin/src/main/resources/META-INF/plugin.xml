@@ -4,15 +4,27 @@
     <vendor>Khubaib Khan</vendor>
     <description><![CDATA[
     <p><b>See your Kotlin the way iOS sees it.</b> For Kotlin Multiplatform developers whose shared code is used
-    from Swift.</p>
+    from Swift: find out what an API looks like on the other side while you write it, not after the framework builds.</p>
     <ul>
       <li>The <b>Swift Lens</b> tool window shows the Swift version of the class, function or property under the caret,
-          as Kotlin/Native exports it, without building the framework or opening Xcode.</li>
-      <li>Warnings in the editor for what breaks or gets awkward in Swift: exceptions without <code>@Throws</code> that
-          crash the iOS app, default arguments Swift cannot use, renamed members, value classes exported as
+          as Kotlin/Native's Objective-C export produces it. No framework build, no Xcode, on any OS.</li>
+      <li><b>Warnings in the editor</b> for what breaks or gets awkward in Swift: exceptions without <code>@Throws</code>
+          that crash the iOS app, default arguments Swift can't use, renamed members, value classes exported as
           <code>Any</code>, name clashes, generic interfaces.</li>
-      <li>Quick fixes: add <code>@Throws</code>, or overloads Swift can call without the default arguments.</li>
+      <li><b>Quick fixes</b>: add <code>@Throws</code>, add overloads Swift can call without the default arguments, or
+          rename an overload for Swift with <code>@ObjCName</code>.</li>
+      <li>Only modules that target iOS or another Apple platform are checked.</li>
     </ul>
+    <h3>Getting started</h3>
+    <ol>
+      <li>Open the <b>Swift Lens</b> tool window on the right.</li>
+      <li>Put the caret on a public declaration in <code>commonMain</code> or <code>iosMain</code>.</li>
+      <li>Press Alt+Enter on a warning to fix it.</li>
+    </ol>
+    <p>The Swift code is a prediction of the Objective-C export, the one Kotlin projects use by default. Kotlin's
+    newer Swift export and SKIE change some of it, and aren't covered yet.</p>
+    <p>Your code never leaves the IDE. Free; if it saves you time, you can support its development on
+       <a href="https://ko-fi.com/Y8Y2YABZ7">Ko-fi</a> or <a href="https://www.buymeacoffee.com/khubaibkhan">Buy Me a Coffee</a>.</p>
     ]]></description>
 
     <depends>com.intellij.modules.platform</depends>

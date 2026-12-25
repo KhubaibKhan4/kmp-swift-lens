@@ -25,6 +25,7 @@ class SwiftLensService(private val project: Project) {
         val virtualFile = file.virtualFile ?: return null
         if (exportedSourceSet(virtualFile) == null) return null
         val moduleDir = gradleModuleDir(virtualFile) ?: return null
+        if (!mayTargetApple(moduleDir)) return null
         val psiDir = PsiManager.getInstance(project).findDirectory(moduleDir) ?: return null
         return CachedValuesManager.getCachedValue(psiDir) {
             CachedValueProvider.Result.create(compute(moduleDir), PsiModificationTracker.getInstance(project))
@@ -45,7 +46,7 @@ class SwiftLensService(private val project: Project) {
                 }
                 found
             }
-        return ObjCExport.export(KotlinSource.module(files))
+        return ObjCExport.export(KotlinSource.module(files, AnalysisTypeResolver(moduleDir.path)))
     }
 
     companion object {
@@ -63,6 +64,25 @@ class SwiftLensService(private val project: Project) {
                 dir = dir.parent
             }
             return null
+        }
+
+        private val appleTarget = Regex("\\b(ios|macos|watchos|tvos|apple)", RegexOption.IGNORE_CASE)
+        private val otherTarget = Regex("\\b(jvm|androidTarget|androidLibrary|android|js|wasmJs|wasmWasi|linuxX64|linuxArm64|mingwX64)\\s*[({]")
+
+        /**
+         * `false` only when the module clearly has no Apple target: no Apple source set, and a build script that lists
+         * other targets but no Apple one. Targets set up elsewhere (a convention plugin) get the benefit of the doubt.
+         */
+        fun mayTargetApple(moduleDir: VirtualFile): Boolean {
+            val sourceSets = moduleDir.findChild("src")?.children.orEmpty().filter { it.isDirectory }.map { it.name }
+            if (sourceSets.any { it != "commonMain" && isExportedSourceSet(it) }) return true
+            val script = moduleDir.findChild("build.gradle.kts") ?: moduleDir.findChild("build.gradle") ?: return true
+            return declaresAppleTarget(VfsUtilCore.loadText(script))
+        }
+
+        fun declaresAppleTarget(buildScript: String): Boolean {
+            val code = buildScript.replace(Regex("//.*|/\\*[\\s\\S]*?\\*/"), "")
+            return appleTarget.containsMatchIn(code) || !otherTarget.containsMatchIn(code)
         }
 
         /** The directory holding `src/<sourceSet>/kotlin/...` for [file]. */

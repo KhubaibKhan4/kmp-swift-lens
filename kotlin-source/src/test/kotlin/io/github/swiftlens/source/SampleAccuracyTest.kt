@@ -27,6 +27,6 @@ class SampleAccuracyTest {
         val report = Accuracy.compare(result.api, actual)
         println(report.describe())
 
-        assertTrue(report.accuracy >= 0.95, report.describe())
+        assertTrue(report.accuracy >= 1.0, report.describe())
     }
 }
